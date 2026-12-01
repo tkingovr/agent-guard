@@ -32,9 +32,10 @@ JSON / SARIF output, custom rule directories, and a Wails desktop app.
 
 Next, in order:
 
-1. **`agentguard lock`** — write `agent.lock` pinning every MCP server, skill
-   and tool description by hash; `agentguard lock --check` fails CI on drift
-   (catches rug-pulls where a trusted tool changes later).
+1. ~~**`agentguard lock`**~~ — shipped: `agent.lock` pins every agent-facing
+   file and MCP server launch configuration; `agentguard lock --check` fails
+   CI on drift. Follow-up: pin MCP *tool descriptions* (needs live
+   introspection, item 4) to catch rug-pulls on the server side.
 2. **GitHub Action** — `uses: tkingovr/agent-guard@v1` with SARIF upload.
 3. **`agentguard harden`** — read past agent sessions and generate
    least-privilege permission files for Claude Code, Cursor and Codex from one

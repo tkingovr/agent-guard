@@ -3,6 +3,8 @@ package cli
 import (
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
@@ -164,4 +166,88 @@ func writeReport(rep *scan.Report, format scan.Format) error {
 		return err
 	}
 	return f.Close()
+}
+
+var (
+	lockCheck  bool
+	lockFile   string
+	lockFormat string
+)
+
+var lockCmd = &cobra.Command{
+	Use:   "lock [path]",
+	Short: "Pin the repository's agent layer in agent.lock, or check it for drift",
+	Long: `Lock records every agent-facing file (instructions, skills and their scripts,
+MCP configs, agent settings, editor tasks, dev containers) by content hash,
+and every declared MCP server by its launch configuration, in agent.lock.
+
+Commit agent.lock. Any later change to the agent layer — a new MCP server, an
+edited CLAUDE.md, a modified skill script — then shows up as a diff in review,
+and 'agentguard lock --check' fails CI until someone accepts it by running
+'agentguard lock' again.
+
+MCP servers launched through npx/uvx without an exact version are recorded
+but flagged: the lock pins their configuration, not the code they download.`,
+	Example: `  agentguard lock                 # write ./agent.lock
+  agentguard lock --check         # exit 1 if the agent layer changed
+  agentguard lock --check -f json`,
+	Args:         cobra.MaximumNArgs(1),
+	SilenceUsage: true,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		dir := "."
+		if len(args) == 1 {
+			dir = args[0]
+		}
+		path := lockFile
+		if path == "" {
+			path = filepath.Join(dir, scan.LockfileName)
+		}
+		format, err := scan.ParseFormat(lockFormat)
+		if err != nil {
+			return err
+		}
+
+		if lockCheck {
+			drift, err := scan.CheckLock(dir, path)
+			if err != nil {
+				return err
+			}
+			if err := scan.WriteDrift(os.Stdout, drift, format); err != nil {
+				return err
+			}
+			if !drift.InSync() {
+				return fmt.Errorf("agent layer has %d change(s) not in %s", len(drift.Changes), path)
+			}
+			return nil
+		}
+
+		lock, err := scan.BuildLock(dir)
+		if err != nil {
+			return err
+		}
+		if old, err := scan.ReadLockfile(path); err == nil && len(scan.CompareLock(old, lock)) == 0 {
+			fmt.Printf("%s is already up to date (%d files, %d MCP servers).\n", path, len(lock.Files), len(lock.MCPServers))
+			return nil
+		}
+		if err := scan.WriteLockfile(path, lock); err != nil {
+			return err
+		}
+		fmt.Printf("Wrote %s: %d agent files, %d MCP servers.\n", path, len(lock.Files), len(lock.MCPServers))
+		if unpinned := lock.UnpinnedServers(); len(unpinned) > 0 {
+			names := make([]string, len(unpinned))
+			for i, s := range unpinned {
+				names[i] = s.Name
+			}
+			fmt.Fprintf(os.Stderr, "warning: %d MCP server(s) are not version-pinned, so the lock cannot pin the code they download: %s\n",
+				len(unpinned), strings.Join(names, ", "))
+		}
+		return nil
+	},
+}
+
+func init() {
+	lockCmd.Flags().BoolVar(&lockCheck, "check", false, "compare the agent layer with the lockfile and exit 1 on drift")
+	lockCmd.Flags().StringVar(&lockFile, "lockfile", "", "lockfile path (default: <path>/agent.lock)")
+	lockCmd.Flags().StringVarP(&lockFormat, "format", "f", "text", "output format for --check: text or json")
+	rootCmd.AddCommand(lockCmd)
 }

@@ -13,6 +13,7 @@ and after an agent runs:
 |---|---|---|
 | **Before** | `agentguard preflight <repo>` | Checks a repository for poisoned agent files and risky agent configuration before you open it with an agent |
 | | `agentguard discover` | Inventories the agents, MCP servers and skills on your machine and checks them |
+| | `agentguard lock` | Pins the agent layer in `agent.lock`; `--check` fails CI when it changes without review |
 | **During** | `agentguard proxy` / `serve` | Sits in front of MCP servers, enforces policy on every tool call, blocks leaked secrets |
 | **After** | audit log + dashboard | Append-only record of every decision |
 
@@ -71,11 +72,44 @@ Pattern rules are YAML with built-in test cases — see
 ```yaml
 - name: AgentGuard preflight
   run: agentguard preflight . --format sarif -o agentguard.sarif --fail-on high
+- name: Agent layer unchanged since review
+  run: agentguard lock --check
 - uses: github/codeql-action/upload-sarif@v3
   if: always()
   with:
     sarif_file: agentguard.sarif
 ```
+
+## Pin the agent layer: `lock`
+
+`preflight` tells you whether today's agent files are safe. `lock` makes sure
+nobody changes them tomorrow without review — the same idea as
+`package-lock.json`, for the agent layer.
+
+```console
+$ agentguard lock
+Wrote agent.lock: 14 agent files, 3 MCP servers.
+warning: 1 MCP server(s) are not version-pinned, so the lock cannot pin the code they download: fs
+
+$ agentguard lock --check          # in CI
+agent.lock is out of date (4 changes):
+
+  + mcp-server  .mcp.json › db
+                https://db.example.com/mcp
+  ~ mcp-server  .mcp.json › docs
+                npx -y @acme/docs-mcp@1.4.2 → npx -y @acme/docs-mcp@1.5.0
+  ~ file        .claude/skills/pdf/scripts/fill.py
+  ~ file        .mcp.json
+
+Review these changes (`agentguard preflight` checks their content), then run `agentguard lock` to accept them.
+```
+
+`agent.lock` records every agent-facing file by SHA-256 and every MCP server
+by its launch configuration. It is deterministic (sorted, no timestamps, line
+endings normalised) so it diffs cleanly and does not churn across machines.
+Commit it, and run `agentguard lock --check` in CI: a new MCP server, an
+edited `CLAUDE.md` or a changed skill script then fails the build until a
+reviewer accepts it with `agentguard lock`.
 
 ## Enforce while agents run: the MCP firewall
 
@@ -206,6 +240,7 @@ Web Dashboard (http://127.0.0.1:8080)
 agentguard preflight [path]                          # scan a repository's agent layer
 agentguard discover                                  # inventory + scan this machine
 agentguard rules                                     # list scanner checks
+agentguard lock [--check]                            # pin the agent layer / detect drift
 agentguard proxy -c policy.yaml -- <command>        # stdio proxy
 agentguard httpproxy --target <url> --listen :3000   # HTTP proxy
 agentguard serve -c policy.yaml -- <command>         # proxy + dashboard
@@ -235,9 +270,9 @@ Shipped today:
 - [x] YAML rule pack with embedded tests; custom rule directories
 - [x] Desktop app (Wails) on the same engine
 
-Scanner next: `agentguard lock` (pin MCP servers, skills and tool
-descriptions by hash in a committed `agent.lock`, fail CI on drift),
-`agentguard harden` (least-privilege permission files generated from real
+- [x] `agentguard lock`: deterministic `agent.lock` pinning agent files and MCP servers; `--check` fails CI on drift
+
+Scanner next: `agentguard harden` (least-privilege permission files generated from real
 agent sessions), a GitHub Action, and a community rule-pack repository.
 
 Firewall next (1.0 target): dashboard auth, policy hot-reload, Prometheus
