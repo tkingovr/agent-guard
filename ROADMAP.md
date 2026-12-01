@@ -36,7 +36,9 @@ Next, in order:
    file and MCP server launch configuration; `agentguard lock --check` fails
    CI on drift. Follow-up: pin MCP *tool descriptions* (needs live
    introspection, item 4) to catch rug-pulls on the server side.
-2. **GitHub Action** — `uses: tkingovr/agent-guard@v1` with SARIF upload.
+2. ~~**GitHub Action**~~ — shipped (`action.yml`, self-tested on Linux,
+   macOS and Windows). Follow-up: tag `v0.x` releases so users can pin, and
+   download release binaries instead of building from source.
 3. **`agentguard harden`** — read past agent sessions and generate
    least-privilege permission files for Claude Code, Cursor and Codex from one
    policy.
