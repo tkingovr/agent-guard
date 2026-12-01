@@ -80,22 +80,11 @@ var skipDirs = map[string]bool{
 	".next": true, ".nuxt": true, ".terraform": true, ".gradle": true,
 }
 
-// Preflight scans dir — typically a repository you are about to open with a
-// coding agent — for poisoned agent files and risky agent configuration.
-func Preflight(dir string, opts Options) (*Report, error) {
-	root, err := filepath.Abs(dir)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := os.Stat(root); err != nil {
-		return nil, err
-	}
-	rules := opts.rules()
-	rep := newReport("preflight", root)
-	var mcp []MCPServer
-	skillDirsWithScripts := map[string]string{}
-
-	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+// walkAgentFiles calls fn for every agent-relevant file under root, in
+// lexical order. rel is slash-separated and relative to root. Symlinks are
+// reported but not followed.
+func walkAgentFiles(root string, fn func(rel, abs string, classes []FileClass, isSymlink bool)) error {
+	return filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil // unreadable entries are skipped, not fatal
 		}
@@ -114,17 +103,36 @@ func Preflight(dir string, opts Options) (*Report, error) {
 		if len(classes) == 0 {
 			return nil
 		}
+		fn(rel, p, classes, d.Type()&fs.ModeSymlink != 0)
+		return nil
+	})
+}
 
-		if d.Type()&fs.ModeSymlink != 0 {
-			if target, ok := symlinkEscapes(root, p); ok {
+// Preflight scans dir — typically a repository you are about to open with a
+// coding agent — for poisoned agent files and risky agent configuration.
+func Preflight(dir string, opts Options) (*Report, error) {
+	root, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := os.Stat(root); err != nil {
+		return nil, err
+	}
+	rules := opts.rules()
+	rep := newReport("preflight", root)
+	var mcp []MCPServer
+	skillDirsWithScripts := map[string]string{}
+
+	err = walkAgentFiles(root, func(rel, abs string, classes []FileClass, isSymlink bool) {
+		if isSymlink {
+			if target, ok := symlinkEscapes(root, abs); ok {
 				rep.Findings = append(rep.Findings, builtinFinding(RuleSymlinkEscape, "", rel, 0, rel+" -> "+target))
 			}
-			return nil
+			return
 		}
-
-		content, ok := readTextFile(p)
+		content, ok := readTextFile(abs)
 		if !ok {
-			return nil
+			return
 		}
 		rep.FilesScanned++
 		rep.Findings = append(rep.Findings, scanContent(rel, rel, content, classes, rules)...)
@@ -138,7 +146,6 @@ func Preflight(dir string, opts Options) (*Report, error) {
 				skillDirsWithScripts[dir] = rel
 			}
 		}
-		return nil
 	})
 	if err != nil {
 		return nil, err
