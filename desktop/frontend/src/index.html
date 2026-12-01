@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- Scanned files are attacker-controlled. No inline script, no remote
+       resources; everything is rendered with textContent in app.js. -->
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'">
+  <title>AgentGuard</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <div>
+        <div class="brand-name">AgentGuard</div>
+        <div class="brand-tag">agent-layer security</div>
+      </div>
+    </div>
+    <nav>
+      <button class="nav-item active" data-view="machine">This machine</button>
+      <button class="nav-item" data-view="repo">Check a repository</button>
+      <button class="nav-item" data-view="rules">Rules</button>
+    </nav>
+    <p class="sidebar-note">Everything runs locally. Nothing is executed and nothing leaves this machine.</p>
+  </aside>
+
+  <main>
+    <section id="view-machine" class="view active">
+      <header class="view-head">
+        <div>
+          <h1>This machine</h1>
+          <p class="muted">Agents, MCP servers and skills configured for your user account.</p>
+        </div>
+        <div class="actions">
+          <button id="run-discover" class="primary">Scan this machine</button>
+        </div>
+      </header>
+      <div id="machine-result" class="result"></div>
+    </section>
+
+    <section id="view-repo" class="view">
+      <header class="view-head">
+        <div>
+          <h1>Check a repository</h1>
+          <p class="muted">Run this before you open a cloned project with Claude Code, Cursor, Codex or Copilot.</p>
+        </div>
+        <div class="actions">
+          <button id="run-preflight" class="primary">Choose folder…</button>
+        </div>
+      </header>
+      <div id="repo-result" class="result"></div>
+    </section>
+
+    <section id="view-rules" class="view">
+      <header class="view-head">
+        <div>
+          <h1>Rules</h1>
+          <p class="muted">Every check AgentGuard runs. Pattern rules live in YAML and accept community contributions.</p>
+        </div>
+      </header>
+      <div id="rules-result" class="result"></div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

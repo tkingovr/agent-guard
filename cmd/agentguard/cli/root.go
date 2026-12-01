@@ -15,11 +15,15 @@ var (
 
 var rootCmd = &cobra.Command{
 	Use:   "agentguard",
-	Short: "AgentGuard — AI agent firewall and audit layer",
-	Long: `AgentGuard is an open-source firewall and audit layer for AI agents.
-It intercepts MCP (Model Context Protocol) tool calls, evaluates them
-against configurable policies, and provides real-time audit logging
-with a web dashboard.`,
+	Short: "AgentGuard — security for the agent layer of your projects",
+	Long: `AgentGuard is an open-source security toolkit for AI coding agents.
+
+Before:  preflight and discover scan repositories and your machine for
+         poisoned agent files, risky agent settings and unsafe MCP servers.
+During:  proxy and serve sit in front of MCP servers, enforce policy on every
+         tool call and block leaked secrets.
+After:   every decision is written to an append-only audit log and shown in
+         the dashboard.`,
 	PersistentPreRun: func(cmd *cobra.Command, args []string) {
 		level := slog.LevelInfo
 		if verbose {

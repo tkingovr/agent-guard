@@ -73,7 +73,7 @@ func (s *Server) handleAuditStream(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			html := renderAuditRow(record)
-			fmt.Fprintf(w, "event: audit\ndata: %s\n\n", html)
+			_, _ = fmt.Fprintf(w, "event: audit\ndata: %s\n\n", html)
 			flusher.Flush()
 		case <-r.Context().Done():
 			return
@@ -131,7 +131,7 @@ func (s *Server) handleAPIStats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(stats)
+	_ = json.NewEncoder(w).Encode(stats)
 }
 
 func (s *Server) handleAPICheck(w http.ResponseWriter, r *http.Request) {
@@ -160,7 +160,7 @@ func (s *Server) handleAPICheck(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(resp)
+	_ = json.NewEncoder(w).Encode(resp)
 }
 
 func renderAuditRow(record *api.AuditRecord) string {

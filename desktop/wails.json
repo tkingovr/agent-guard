@@ -1,0 +1,17 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "AgentGuard",
+  "outputfilename": "agentguard-desktop",
+  "frontend:dir": "frontend",
+  "frontend:install": "",
+  "frontend:build": "",
+  "author": {
+    "name": "tkingovr"
+  },
+  "info": {
+    "companyName": "AgentGuard",
+    "productName": "AgentGuard",
+    "productVersion": "0.1.0",
+    "comments": "Security for the agent layer of your projects"
+  }
+}

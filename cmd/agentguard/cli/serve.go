@@ -61,7 +61,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("creating audit store: %w", err)
 	}
-	defer auditStore.Close()
+	defer func() { _ = auditStore.Close() }()
 
 	aq := approval.NewQueue(cfg.ApprovalTimeout)
 
