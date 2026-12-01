@@ -55,7 +55,7 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 
 	go func() {
 		<-ctx.Done()
-		srv.Close()
+		_ = srv.Close()
 	}()
 
 	s.logger.Info("starting dashboard", "addr", s.addr)

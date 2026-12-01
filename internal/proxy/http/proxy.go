@@ -56,7 +56,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// Read the request body
 	body, err := io.ReadAll(r.Body)
-	r.Body.Close()
+	_ = r.Body.Close()
 	if err != nil {
 		p.logger.Error("reading request body", "error", err)
 		http.Error(w, "failed to read request", http.StatusBadRequest)
@@ -135,7 +135,7 @@ func (p *Proxy) writeDenyResponse(w http.ResponseWriter, fc *filter.FilterContex
 
 	resp := jsonrpc.NewDenyResponse(id, msg)
 	data, _ := json.Marshal(resp)
-	w.Write(data)
+	_, _ = w.Write(data)
 }
 
 // Handler returns an http.Handler for use with http.Server.
@@ -152,7 +152,7 @@ func (p *Proxy) ListenAndServe(ctx context.Context, addr string) error {
 
 	go func() {
 		<-ctx.Done()
-		srv.Close()
+		_ = srv.Close()
 	}()
 
 	p.logger.Info("starting HTTP proxy",

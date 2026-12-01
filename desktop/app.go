@@ -67,9 +67,9 @@ func (a *App) ExportReport(r *scan.Report, format string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer out.Close()
 	if err := scan.Write(out, r, f); err != nil {
+		_ = out.Close()
 		return "", err
 	}
-	return path, nil
+	return path, out.Close()
 }

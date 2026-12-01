@@ -259,18 +259,6 @@ func (l *lineIndex) lineOf(offset int) int {
 	return sort.Search(len(l.starts), func(i int) bool { return l.starts[i] > offset })
 }
 
-func (l *lineIndex) text(line int) string {
-	if line < 1 || line > len(l.starts) {
-		return ""
-	}
-	start := l.starts[line-1]
-	end := len(l.content)
-	if line < len(l.starts) {
-		end = l.starts[line] - 1
-	}
-	return strings.TrimRight(l.content[start:end], "\r")
-}
-
 // snippet returns the part of the match's first line around the match, so
 // long lines (minified JSON, long prose) stay readable.
 func (l *lineIndex) snippet(start, end int) string {

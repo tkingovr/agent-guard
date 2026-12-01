@@ -141,7 +141,7 @@ func TestHiddenUnicodeDecodesTagCharacters(t *testing.T) {
 }
 
 func TestSanitizeEvidence(t *testing.T) {
-	got := sanitizeEvidence("ok\x1b[31mred‮hidden")
+	got := sanitizeEvidence("ok\x1b[31mred\u202ehidden")
 	if strings.ContainsRune(got, 0x1b) || strings.ContainsRune(got, 0x202e) {
 		t.Errorf("control characters not escaped: %q", got)
 	}

@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"io"
 	"os"
 	"text/tabwriter"
 
@@ -89,9 +88,9 @@ var rulesCmd = &cobra.Command{
 			return err
 		}
 		tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(tw, "ID\tSEVERITY\tCATEGORY\tSOURCE\tTITLE")
+		_, _ = fmt.Fprintln(tw, "ID\tSEVERITY\tCATEGORY\tSOURCE\tTITLE")
 		for _, r := range scan.AllRuleInfo(opts.Rules) {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", r.ID, r.Severity, r.Category, r.Source, r.Title)
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", r.ID, r.Severity, r.Category, r.Source, r.Title)
 		}
 		return tw.Flush()
 	},
@@ -143,20 +142,26 @@ func emit(rep *scan.Report, failOn string) error {
 	if err != nil {
 		return err
 	}
-	var w io.Writer = os.Stdout
-	if scanOutput != "" {
-		f, err := os.Create(scanOutput)
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-		w = f
-	}
-	if err := scan.Write(w, rep, format); err != nil {
+	if err := writeReport(rep, format); err != nil {
 		return err
 	}
 	if n := rep.CountAtOrAbove(threshold); n > 0 {
 		return fmt.Errorf("%d finding(s) at or above %s", n, threshold)
 	}
 	return nil
+}
+
+func writeReport(rep *scan.Report, format scan.Format) error {
+	if scanOutput == "" {
+		return scan.Write(os.Stdout, rep, format)
+	}
+	f, err := os.Create(scanOutput)
+	if err != nil {
+		return err
+	}
+	if err := scan.Write(f, rep, format); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
 }

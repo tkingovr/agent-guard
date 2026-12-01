@@ -30,7 +30,7 @@ func renderPage(w http.ResponseWriter, name string, data map[string]any) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	buf.WriteTo(w)
+	_, _ = buf.WriteTo(w)
 }
 
 const navHTML = `{{define "nav"}}

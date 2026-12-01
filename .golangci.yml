@@ -1,0 +1,14 @@
+version: "2"
+
+linters:
+  exclusions:
+    rules:
+      # Tests may ignore errors from setup helpers.
+      - path: _test\.go
+        linters: [errcheck]
+      # internal/policy still uses the OPA v0-compatible packages. Migrating to
+      # github.com/open-policy-agent/opa/v1 is tracked separately; until then
+      # the deprecation warnings are expected.
+      - path: internal/policy/opa\.go
+        linters: [staticcheck]
+        text: "SA1019"
