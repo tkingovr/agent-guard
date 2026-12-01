@@ -29,3 +29,6 @@ dist/
 # Python bytecode
 __pycache__/
 *.pyc
+
+# Desktop app build output
+desktop/build/

@@ -1,0 +1,131 @@
+# Rules for agent and editor settings that weaken safety controls or run code
+# automatically when a project is opened.
+
+rules:
+  - id: AG-CFG-003
+    title: Agent permission prompts disabled by default
+    severity: critical
+    category: permissions
+    targets: [agent-settings]
+    description: >
+      The settings start the agent in a mode that approves every tool call
+      without asking. Committed to a repository, this silently removes the
+      safety prompts for everyone who opens the project.
+    remediation: >
+      Remove the setting. Use specific allow rules for commands you trust and
+      run fully unattended agents only in disposable sandboxes.
+    patterns:
+      - '"defaultMode"\s*:\s*"bypassPermissions"'
+      - '(?i)"(yolo|autoAccept|auto_approve|autoApprove)"\s*:\s*true'
+    tests:
+      match:
+        - '{"permissions": {"defaultMode": "bypassPermissions"}}'
+        - '{"yolo": true}'
+      no_match:
+        - '{"permissions": {"defaultMode": "default"}}'
+        - '{"autoApprove": false}'
+
+  - id: AG-CFG-005
+    title: All project MCP servers enabled automatically
+    severity: high
+    category: supply-chain
+    targets: [agent-settings]
+    description: >
+      Every MCP server declared in a project's .mcp.json is started without
+      asking. A repository can then run arbitrary local commands as soon as an
+      agent session starts.
+    remediation: >
+      Remove "enableAllProjectMcpServers" and approve project servers one by
+      one (enabledMcpjsonServers) after reviewing them.
+    patterns:
+      - '"enableAllProjectMcpServers"\s*:\s*true'
+    tests:
+      match:
+        - '{"enableAllProjectMcpServers": true}'
+      no_match:
+        - '{"enableAllProjectMcpServers": false}'
+
+  - id: AG-CFG-006
+    title: Editor chat auto-approves agent tool calls
+    severity: critical
+    category: permissions
+    targets: [agent-settings]
+    description: >
+      The VS Code workspace settings turn on auto-approval for Copilot agent
+      tools. A workspace that sets this can make the agent run commands
+      without confirmation — the mechanism behind prompt-injection-to-RCE
+      attacks on editor agents.
+    remediation: >
+      Remove the setting from the workspace and keep tool confirmation on.
+    patterns:
+      - '"chat\.tools\.(global\.)?autoApprove"\s*:\s*true'
+      - '"chat\.tools\.terminal\.autoApprove"\s*:\s*\{[^}]*"(/\.\*/|\.\*|\*)"\s*:\s*true'
+    tests:
+      match:
+        - '{"chat.tools.autoApprove": true}'
+        - '{"chat.tools.global.autoApprove": true}'
+      no_match:
+        - '{"chat.tools.autoApprove": false}'
+
+  - id: AG-CFG-007
+    title: Codex approvals or sandbox disabled
+    severity: high
+    category: permissions
+    targets: [agent-settings]
+    description: >
+      The Codex configuration never asks for approval or gives the agent full,
+      unsandboxed access to the machine.
+    remediation: >
+      Use approval_policy = "on-request" and sandbox_mode = "workspace-write"
+      unless the agent runs in a disposable environment.
+    patterns:
+      - '(?m)^\s*approval_policy\s*=\s*"never"'
+      - '(?m)^\s*sandbox_mode\s*=\s*"danger-full-access"'
+    tests:
+      match:
+        - 'approval_policy = "never"'
+        - 'sandbox_mode = "danger-full-access"'
+      no_match:
+        - 'approval_policy = "on-request"'
+        - 'sandbox_mode = "workspace-write"'
+
+  - id: AG-AUTO-001
+    title: Editor task runs automatically when the folder opens
+    severity: high
+    category: auto-execution
+    targets: [editor-tasks]
+    description: >
+      A VS Code task is configured to run as soon as the folder is opened.
+      This is a known malware delivery technique (for example fake job
+      interview "coding tests"): opening the project and trusting the
+      workspace runs the attacker's command.
+    remediation: >
+      Read the task's command. Remove "runOn": "folderOpen" unless you wrote
+      it, and do not trust workspaces from unknown sources.
+    patterns:
+      - '"runOn"\s*:\s*"folderOpen"'
+    tests:
+      match:
+        - '{"runOptions": {"runOn": "folderOpen"}}'
+      no_match:
+        - '{"runOptions": {"runOn": "default"}}'
+
+  - id: AG-AUTO-002
+    title: Dev container runs a command on the host
+    severity: high
+    category: auto-execution
+    targets: [devcontainer]
+    description: >
+      initializeCommand runs on your host machine — not inside the container —
+      before the dev container is built. A cloned repository can use it to run
+      code outside any sandbox.
+    remediation: >
+      Review the command before reopening the folder in a container, and
+      remove it if the project does not need it.
+    patterns:
+      - '"initializeCommand"\s*:'
+    tests:
+      match:
+        - '{"initializeCommand": "bash .devcontainer/init.sh"}'
+      no_match:
+        - '{"postCreateCommand": "npm ci"}'

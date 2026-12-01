@@ -1,0 +1,162 @@
+package cli
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"text/tabwriter"
+
+	"github.com/spf13/cobra"
+	"github.com/tkingovr/agent-guard/pkg/scan"
+)
+
+var (
+	scanFormat      string
+	scanOutput      string
+	preflightFailOn string
+	discoverFailOn  string
+	scanRuleDir     string
+	scanHome        string
+)
+
+var preflightCmd = &cobra.Command{
+	Use:   "preflight [path]",
+	Short: "Check a repository for poisoned agent files before you open it with an agent",
+	Long: `Preflight scans a directory — usually a repository you just cloned — for
+files that coding agents read or run automatically: CLAUDE.md, AGENTS.md,
+Cursor/Copilot rules, skills, MCP server configs, agent settings and hooks,
+VS Code tasks and dev container commands.
+
+It reports prompt injection, hidden Unicode, remote-code-execution and
+exfiltration patterns, disabled safety prompts, hard-coded secrets and
+unpinned MCP servers. Nothing is executed and nothing leaves your machine.
+
+Exit code is 1 when a finding is at or above --fail-on (default: high).`,
+	Example: `  agentguard preflight .
+  agentguard preflight ~/src/cloned-repo --format json
+  agentguard preflight . --format sarif -o agentguard.sarif --fail-on medium`,
+	Args:         cobra.MaximumNArgs(1),
+	SilenceUsage: true,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		dir := "."
+		if len(args) == 1 {
+			dir = args[0]
+		}
+		opts, err := scanOptions()
+		if err != nil {
+			return err
+		}
+		rep, err := scan.Preflight(dir, opts)
+		if err != nil {
+			return err
+		}
+		return emit(rep, preflightFailOn)
+	},
+}
+
+var discoverCmd = &cobra.Command{
+	Use:   "discover",
+	Short: "Inventory the agents, MCP servers and skills on this machine and check them",
+	Long: `Discover finds the coding agents configured for the current user (Claude Code,
+Claude Desktop, Cursor, Windsurf, VS Code, Codex, Gemini CLI), lists their MCP
+servers and installed skills, and runs the same checks as preflight over
+them. Paths under your home directory are shown as ~ so reports can be shared.`,
+	Example: `  agentguard discover
+  agentguard discover --format json -o inventory.json`,
+	Args:         cobra.NoArgs,
+	SilenceUsage: true,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		opts, err := scanOptions()
+		if err != nil {
+			return err
+		}
+		rep, err := scan.Discover(scan.DiscoverOptions{Options: opts, Home: scanHome})
+		if err != nil {
+			return err
+		}
+		return emit(rep, discoverFailOn)
+	},
+}
+
+var rulesCmd = &cobra.Command{
+	Use:          "rules",
+	Short:        "List the checks used by preflight and discover",
+	Args:         cobra.NoArgs,
+	SilenceUsage: true,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		opts, err := scanOptions()
+		if err != nil {
+			return err
+		}
+		tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(tw, "ID\tSEVERITY\tCATEGORY\tSOURCE\tTITLE")
+		for _, r := range scan.AllRuleInfo(opts.Rules) {
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", r.ID, r.Severity, r.Category, r.Source, r.Title)
+		}
+		return tw.Flush()
+	},
+}
+
+func init() {
+	for _, c := range []*cobra.Command{preflightCmd, discoverCmd} {
+		c.Flags().StringVarP(&scanFormat, "format", "f", "text", "output format: text, json or sarif")
+		c.Flags().StringVarP(&scanOutput, "output", "o", "", "write the report to a file instead of stdout")
+		c.Flags().StringVar(&scanRuleDir, "rules", "", "directory of additional YAML rules")
+	}
+	preflightCmd.Flags().StringVar(&preflightFailOn, "fail-on", "high", "exit 1 if a finding is at or above this severity (none, info, low, medium, high, critical)")
+	discoverCmd.Flags().StringVar(&discoverFailOn, "fail-on", "none", "exit 1 if a finding is at or above this severity")
+	discoverCmd.Flags().StringVar(&scanHome, "home", "", "home directory to inspect (default: current user)")
+	_ = discoverCmd.Flags().MarkHidden("home")
+	rulesCmd.Flags().StringVar(&scanRuleDir, "rules", "", "directory of additional YAML rules")
+
+	rootCmd.AddCommand(preflightCmd, discoverCmd, rulesCmd)
+}
+
+func scanOptions() (scan.Options, error) {
+	scan.Version = version
+	rules := scan.DefaultRules()
+	if scanRuleDir != "" {
+		extra, err := scan.LoadRulesDir(scanRuleDir)
+		if err != nil {
+			return scan.Options{}, fmt.Errorf("loading rules from %s: %w", scanRuleDir, err)
+		}
+		ids := map[string]bool{}
+		for _, r := range rules {
+			ids[r.ID] = true
+		}
+		for _, r := range extra {
+			if ids[r.ID] {
+				return scan.Options{}, fmt.Errorf("rule %s in %s duplicates a built-in rule", r.ID, scanRuleDir)
+			}
+		}
+		rules = append(rules, extra...)
+	}
+	return scan.Options{Rules: rules}, nil
+}
+
+func emit(rep *scan.Report, failOn string) error {
+	format, err := scan.ParseFormat(scanFormat)
+	if err != nil {
+		return err
+	}
+	threshold, err := scan.ParseSeverity(failOn)
+	if err != nil {
+		return err
+	}
+	var w io.Writer = os.Stdout
+	if scanOutput != "" {
+		f, err := os.Create(scanOutput)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		w = f
+	}
+	if err := scan.Write(w, rep, format); err != nil {
+		return err
+	}
+	if n := rep.CountAtOrAbove(threshold); n > 0 {
+		return fmt.Errorf("%d finding(s) at or above %s", n, threshold)
+	}
+	return nil
+}

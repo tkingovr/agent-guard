@@ -23,6 +23,29 @@ AgentGuard already ships a working MCP firewall:
 The remaining 1.0 gap is primarily **hardening, distribution, and reach** rather
 than new core functionality.
 
+## Agent-layer scanner (the "before" side)
+
+Shipped: `preflight`, `discover` and `rules` commands (`pkg/scan`), 25 checks
+(18 YAML pattern rules with embedded tests + built-in checks for hidden
+Unicode, secrets, Claude Code settings, MCP servers and symlinks), text /
+JSON / SARIF output, custom rule directories, and a Wails desktop app.
+
+Next, in order:
+
+1. **`agentguard lock`** — write `agent.lock` pinning every MCP server, skill
+   and tool description by hash; `agentguard lock --check` fails CI on drift
+   (catches rug-pulls where a trusted tool changes later).
+2. **GitHub Action** — `uses: tkingovr/agent-guard@v1` with SARIF upload.
+3. **`agentguard harden`** — read past agent sessions and generate
+   least-privilege permission files for Claude Code, Cursor and Codex from one
+   policy.
+4. **Live MCP introspection** — start declared servers in a sandbox, list
+   their tools and scan tool descriptions for injection.
+5. **Community rule pack** — separate repository, versioned, loaded with
+   `--rules`.
+6. **Research launch** — scan the agent files of the top public repositories
+   and publish the results.
+
 ---
 
 ## 1.0 — MVP definition
