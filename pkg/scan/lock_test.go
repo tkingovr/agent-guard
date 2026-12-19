@@ -192,3 +192,14 @@ func TestReadLockfileErrors(t *testing.T) {
 		t.Error("expected unknown field error")
 	}
 }
+
+func TestDriftMarkdown(t *testing.T) {
+	var b bytes.Buffer
+	d := &Drift{Lockfile: "agent.lock", Changes: []Change{{Kind: ChangeAdded, Subject: "mcp-server", Name: ".mcp.json › x|y", Detail: "npx <b>"}}}
+	if err := WriteDrift(&b, d, FormatMarkdown); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.String(), "1 change**") || strings.Contains(b.String(), "<b>") || strings.Contains(b.String(), "x|y") {
+		t.Errorf("unexpected drift markdown:\n%s", b.String())
+	}
+}

@@ -393,6 +393,9 @@ func WriteDrift(w io.Writer, d *Drift, f Format) error {
 		enc.SetIndent("", "  ")
 		return enc.Encode(d)
 	}
+	if f == FormatMarkdown {
+		return writeDriftMarkdown(w, d)
+	}
 	var b strings.Builder
 	if d.InSync() {
 		fmt.Fprintf(&b, "%s is up to date.\n", d.Lockfile)
@@ -412,6 +415,27 @@ func WriteDrift(w io.Writer, d *Drift, f Format) error {
 		}
 	}
 	b.WriteString("\nReview these changes (`agentguard preflight` checks their content), then run `agentguard lock` to accept them.\n")
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+func writeDriftMarkdown(w io.Writer, d *Drift) error {
+	var b strings.Builder
+	b.WriteString("### AgentGuard lock\n\n")
+	if d.InSync() {
+		b.WriteString("Agent layer matches `agent.lock` ✅\n")
+		_, err := io.WriteString(w, b.String())
+		return err
+	}
+	fmt.Fprintf(&b, "Agent layer changed since `agent.lock` was last accepted — **%d change", len(d.Changes))
+	if len(d.Changes) != 1 {
+		b.WriteString("s")
+	}
+	b.WriteString("** ❌\n\n| Change | Kind | Name | Detail |\n|---|---|---|---|\n")
+	for _, c := range d.Changes {
+		fmt.Fprintf(&b, "| %s | %s | %s | %s |\n", c.Kind, c.Subject, mdEscape(c.Name), mdEscape(c.Detail))
+	}
+	b.WriteString("\nReview the changes, then run `agentguard lock` and commit the updated `agent.lock`.\n")
 	_, err := io.WriteString(w, b.String())
 	return err
 }

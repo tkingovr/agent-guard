@@ -59,6 +59,7 @@ symlinks that escape the repository. Run `agentguard rules` for the full list.
 agentguard preflight .                                   # human-readable
 agentguard preflight . --format json                     # machine-readable
 agentguard preflight . --format sarif -o ag.sarif        # GitHub code scanning
+agentguard preflight . --format markdown                 # job summaries / PR comments
 agentguard preflight . --fail-on medium                  # CI gate (exit 1)
 agentguard preflight . --rules ./my-rules                # add your own rules
 agentguard discover                                      # this machine
@@ -67,18 +68,48 @@ agentguard discover                                      # this machine
 Pattern rules are YAML with built-in test cases — see
 [docs/rules.md](docs/rules.md) to write one.
 
-### In CI
+### In CI: the GitHub Action
 
 ```yaml
-- name: AgentGuard preflight
-  run: agentguard preflight . --format sarif -o agentguard.sarif --fail-on high
-- name: Agent layer unchanged since review
-  run: agentguard lock --check
-- uses: github/codeql-action/upload-sarif@v3
-  if: always()
-  with:
-    sarif_file: agentguard.sarif
+# .github/workflows/agentguard.yml
+name: AgentGuard
+on: [pull_request, push]
+permissions:
+  contents: read
+jobs:
+  agent-layer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: tkingovr/agent-guard@main   # pin a release tag or commit SHA once available
+        with:
+          fail-on: high        # none | info | low | medium | high | critical
+          lock-check: auto     # runs `lock --check` when agent.lock exists
 ```
+
+The action runs `preflight` and (when an `agent.lock` is committed)
+`lock --check`, writes a findings table to the job summary, annotates the
+offending files, and fails the job on blocking findings or unreviewed agent-
+layer changes. Scanned content is printed with workflow commands disabled, so
+a malicious repository cannot inject `::set-output`-style commands through it.
+
+| Input | Default | |
+|---|---|---|
+| `path` | `.` | Directory to scan |
+| `preflight` | `true` | Run `preflight` |
+| `fail-on` | `high` | Severity that fails the job |
+| `lock-check` | `auto` | `auto`, `true` (lockfile required) or `false` |
+| `rules` | | Extra YAML rule directory |
+| `sarif-file` | `agentguard.sarif` | SARIF output path |
+| `upload-sarif` | `false` | Upload to GitHub code scanning (needs `security-events: write` and code scanning enabled) |
+
+Outputs: `findings`, `blocking-findings`, `lock-status` (`in-sync`, `drift`,
+`missing`, `skipped`) and `sarif-file`. The action builds the CLI from its own
+source with `actions/setup-go`, which also sets the job's Go version — run it
+in its own job if your build needs a different one.
+
+Any other CI system: install the binary and run
+`agentguard preflight . --fail-on high && agentguard lock --check`.
 
 ## Pin the agent layer: `lock`
 
@@ -271,6 +302,7 @@ Shipped today:
 - [x] Desktop app (Wails) on the same engine
 
 - [x] `agentguard lock`: deterministic `agent.lock` pinning agent files and MCP servers; `--check` fails CI on drift
+- [x] GitHub Action: preflight + lock check, job summary, file annotations, optional SARIF upload
 
 Scanner next: `agentguard harden` (least-privilege permission files generated from real
 agent sessions), a GitHub Action, and a community rule-pack repository.
