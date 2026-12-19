@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -38,6 +39,15 @@ class AuditStats:
     by_tool: dict[str, int] = field(default_factory=dict)
 
 
+TOKEN_ENV = "AGENTGUARD_DASHBOARD_TOKEN"
+
+
+def _auth_headers(token: str | None) -> dict[str, str]:
+    """Bearer header for the dashboard API. Falls back to $AGENTGUARD_DASHBOARD_TOKEN."""
+    token = token if token is not None else os.environ.get(TOKEN_ENV, "")
+    return {"Authorization": f"Bearer {token}"} if token else {}
+
+
 class AgentGuardClient:
     """Synchronous HTTP client for the AgentGuard API.
 
@@ -49,9 +59,17 @@ class AgentGuardClient:
             raise RuntimeError(f"Blocked by policy: {result.message}")
     """
 
-    def __init__(self, base_url: str = "http://127.0.0.1:8080", *, timeout: float = 10.0) -> None:
+    def __init__(
+        self,
+        base_url: str = "http://127.0.0.1:8080",
+        *,
+        timeout: float = 10.0,
+        token: str | None = None,
+    ) -> None:
         self._base_url = base_url.rstrip("/")
-        self._client = httpx.Client(base_url=self._base_url, timeout=timeout)
+        self._client = httpx.Client(
+            base_url=self._base_url, timeout=timeout, headers=_auth_headers(token)
+        )
 
     def check(
         self,
@@ -126,9 +144,17 @@ class AsyncAgentGuardClient:
             result = await client.check(method="tools/call", tool="write_file")
     """
 
-    def __init__(self, base_url: str = "http://127.0.0.1:8080", *, timeout: float = 10.0) -> None:
+    def __init__(
+        self,
+        base_url: str = "http://127.0.0.1:8080",
+        *,
+        timeout: float = 10.0,
+        token: str | None = None,
+    ) -> None:
         self._base_url = base_url.rstrip("/")
-        self._client = httpx.AsyncClient(base_url=self._base_url, timeout=timeout)
+        self._client = httpx.AsyncClient(
+            base_url=self._base_url, timeout=timeout, headers=_auth_headers(token)
+        )
 
     async def check(
         self,

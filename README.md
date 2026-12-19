@@ -176,7 +176,8 @@ make build
 
 # Run proxy + web dashboard together
 ./bin/agentguard serve -c configs/default.yaml -- npx @modelcontextprotocol/server-filesystem ~/projects
-# Then open http://127.0.0.1:8080
+# Then open the login link it prints to stderr (http://127.0.0.1:8080/login?token=...)
+# Set AGENTGUARD_DASHBOARD_TOKEN to keep the same token across runs
 
 # Run HTTP proxy for Streamable HTTP transport
 ./bin/agentguard httpproxy -c configs/default.yaml --target http://localhost:4000/mcp --listen :3000
@@ -303,11 +304,12 @@ Shipped today:
 
 - [x] `agentguard lock`: deterministic `agent.lock` pinning agent files and MCP servers; `--check` fails CI on drift
 - [x] GitHub Action: preflight + lock check, job summary, file annotations, optional SARIF upload
+- [x] Dashboard login: token (bearer or session cookie), Host check against DNS rebinding, same-origin check on every state change
 
 Scanner next: `agentguard harden` (least-privilege permission files generated from real
 agent sessions), a GitHub Action, and a community rule-pack repository.
 
-Firewall next (1.0 target): dashboard auth, policy hot-reload, Prometheus
+Firewall next (1.0 target): policy hot-reload, Prometheus
 metrics, Node.js/TypeScript SDK, Docker image, Homebrew tap, docs site,
 framework example configs.
 

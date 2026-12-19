@@ -197,3 +197,43 @@ class TestAsyncAgentGuardClient:
             stats = await client.stats()
 
         assert stats.total_requests == 42
+
+
+class TestAuthToken:
+    @respx.mock
+    def test_explicit_token_sent_as_bearer(self, monkeypatch):
+        monkeypatch.delenv("AGENTGUARD_DASHBOARD_TOKEN", raising=False)
+        route = respx.get("http://localhost:8080/api/v1/stats").mock(
+            return_value=httpx.Response(200, json={})
+        )
+        AgentGuardClient("http://localhost:8080", token="abc").stats()
+        assert route.calls.last.request.headers["Authorization"] == "Bearer abc"
+
+    @respx.mock
+    def test_token_from_env(self, monkeypatch):
+        monkeypatch.setenv("AGENTGUARD_DASHBOARD_TOKEN", "from-env")
+        route = respx.post("http://localhost:8080/api/v1/check").mock(
+            return_value=httpx.Response(200, json={"verdict": "allow"})
+        )
+        AgentGuardClient("http://localhost:8080").check(method="tools/call", tool="x")
+        assert route.calls.last.request.headers["Authorization"] == "Bearer from-env"
+
+    @respx.mock
+    def test_no_token_no_header(self, monkeypatch):
+        monkeypatch.delenv("AGENTGUARD_DASHBOARD_TOKEN", raising=False)
+        route = respx.get("http://localhost:8080/api/v1/stats").mock(
+            return_value=httpx.Response(200, json={})
+        )
+        AgentGuardClient("http://localhost:8080").stats()
+        assert "Authorization" not in route.calls.last.request.headers
+
+    @pytest.mark.asyncio
+    @respx.mock
+    async def test_async_client_sends_token(self, monkeypatch):
+        monkeypatch.delenv("AGENTGUARD_DASHBOARD_TOKEN", raising=False)
+        route = respx.get("http://localhost:8080/api/v1/stats").mock(
+            return_value=httpx.Response(200, json={})
+        )
+        async with AsyncAgentGuardClient("http://localhost:8080", token="t") as c:
+            await c.stats()
+        assert route.calls.last.request.headers["Authorization"] == "Bearer t"
