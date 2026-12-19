@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"sync"
 
 	"github.com/tkingovr/agent-guard/api"
 	"github.com/tkingovr/agent-guard/internal/approval"
@@ -35,6 +36,16 @@ func NewProxy(logger *slog.Logger, inbound, outbound *filter.Chain, aq *approval
 
 // Run starts the proxy, spawning the subprocess and bridging stdin/stdout.
 func (p *Proxy) Run(ctx context.Context, command string, args []string) error {
+	return p.RunWithIO(ctx, command, args, os.Stdin, os.Stdout)
+}
+
+// RunWithIO is Run with the client side injected: it reads newline-delimited
+// JSON-RPC messages from in and writes responses and server messages to out.
+//
+// RunWithIO returns as soon as in reaches EOF or the subprocess closes its
+// stdout. It then kills the subprocess at once: responses the subprocess has
+// not yet written to out by then are lost.
+func (p *Proxy) RunWithIO(ctx context.Context, command string, args []string, in io.Reader, out io.Writer) error {
 	proc, err := StartProcess(command, args)
 	if err != nil {
 		return err
@@ -46,16 +57,20 @@ func (p *Proxy) Run(ctx context.Context, command string, args []string) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
+	// Deny responses (inbound goroutine) and server messages (outbound
+	// goroutine) share the client stream, so both go through one writer.
+	client := &lineWriter{w: out}
+
 	errCh := make(chan error, 2)
 
-	// Inbound: our stdin → filter chain → subprocess stdin
+	// Inbound: client → filter chain → subprocess stdin
 	go func() {
-		errCh <- p.pipeInbound(ctx, os.Stdin, proc.Stdin())
+		errCh <- p.pipeInbound(ctx, in, proc.Stdin(), client)
 	}()
 
-	// Outbound: subprocess stdout → filter chain → our stdout
+	// Outbound: subprocess stdout → filter chain → client
 	go func() {
-		errCh <- p.pipeOutbound(ctx, proc.Stdout(), os.Stdout)
+		errCh <- p.pipeOutbound(ctx, proc.Stdout(), client)
 	}()
 
 	// Wait for either pipe to end or subprocess to exit
@@ -68,7 +83,7 @@ func (p *Proxy) Run(ctx context.Context, command string, args []string) error {
 	}
 }
 
-func (p *Proxy) pipeInbound(ctx context.Context, src io.Reader, dst io.WriteCloser) error {
+func (p *Proxy) pipeInbound(ctx context.Context, src io.Reader, dst io.WriteCloser, client *lineWriter) error {
 	scanner := bufio.NewScanner(src)
 	scanner.Buffer(make([]byte, 0, 1024*1024), 10*1024*1024) // 10MB max message
 
@@ -95,7 +110,7 @@ func (p *Proxy) pipeInbound(ctx context.Context, src io.Reader, dst io.WriteClos
 			// Send error response back to client
 			if fc.Message != nil && fc.Message.ID != nil {
 				errResp := jsonrpc.NewDenyResponse(fc.Message.ID, fc.VerdictMessage)
-				if err := writeLine(os.Stdout, errResp); err != nil {
+				if err := writeLine(client, errResp); err != nil {
 					return fmt.Errorf("writing deny response: %w", err)
 				}
 			}
@@ -116,7 +131,7 @@ func (p *Proxy) pipeInbound(ctx context.Context, src io.Reader, dst io.WriteClos
 					}
 					if fc.Message != nil && fc.Message.ID != nil {
 						errResp := jsonrpc.NewDenyResponse(fc.Message.ID, msg)
-						if err := writeLine(os.Stdout, errResp); err != nil {
+						if err := writeLine(client, errResp); err != nil {
 							return fmt.Errorf("writing deny response: %w", err)
 						}
 					}
@@ -137,7 +152,7 @@ func (p *Proxy) pipeInbound(ctx context.Context, src io.Reader, dst io.WriteClos
 	return scanner.Err()
 }
 
-func (p *Proxy) pipeOutbound(ctx context.Context, src io.Reader, dst io.Writer) error {
+func (p *Proxy) pipeOutbound(ctx context.Context, src io.Reader, dst *lineWriter) error {
 	scanner := bufio.NewScanner(src)
 	scanner.Buffer(make([]byte, 0, 1024*1024), 10*1024*1024)
 
@@ -155,25 +170,36 @@ func (p *Proxy) pipeOutbound(ctx context.Context, src io.Reader, dst io.Writer) 
 		}
 
 		// Always forward outbound (responses from server)
-		if _, err := dst.Write(line); err != nil {
+		if err := dst.WriteLine(line); err != nil {
 			return fmt.Errorf("writing to stdout: %w", err)
-		}
-		if _, err := dst.Write([]byte("\n")); err != nil {
-			return fmt.Errorf("writing newline to stdout: %w", err)
 		}
 	}
 
 	return scanner.Err()
 }
 
-func writeLine(w io.Writer, msg *api.JSONRPCMessage) error {
+func writeLine(w *lineWriter, msg *api.JSONRPCMessage) error {
 	data, err := json.Marshal(msg)
 	if err != nil {
 		return err
 	}
-	if _, err := w.Write(data); err != nil {
-		return err
-	}
-	_, err = w.Write([]byte("\n"))
+	return w.WriteLine(data)
+}
+
+// lineWriter writes newline-delimited messages to the client. Each message and
+// its newline go out in a single Write under a lock, so messages written from
+// different goroutines cannot interleave.
+type lineWriter struct {
+	mu  sync.Mutex
+	w   io.Writer
+	buf []byte
+}
+
+// WriteLine writes line followed by a newline.
+func (lw *lineWriter) WriteLine(line []byte) error {
+	lw.mu.Lock()
+	defer lw.mu.Unlock()
+	lw.buf = append(append(lw.buf[:0], line...), '\n')
+	_, err := lw.w.Write(lw.buf)
 	return err
 }
