@@ -88,7 +88,7 @@ AgentGuard assumes:
   injection or compromised plugins.
 - The MCP server is **semi-trusted**. It may be buggy or over-permissive, but
   not actively malicious under normal operation. Supply-chain compromise of an
-  MCP server is a concern and is mitigated by tool provenance (Phase 2).
+  MCP server is a concern and is mitigated by tool provenance (see "Later" in ROADMAP).
 - The user running AgentGuard is **trusted**. AgentGuard runs with the user's
   privileges.
 - The policy file is **trusted** and loaded from a path the user controls. In
