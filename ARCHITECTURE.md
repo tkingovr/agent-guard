@@ -38,12 +38,12 @@ laptop install to a fleet deployment. Companion to [ROADMAP.md](ROADMAP.md).
 │  ┌───────────────────┐  │  API  │  (HTMX + SSE)    │
 │  │ Filter Chain      │  │       └──────────────────┘
 │  │ 1. Parse          │  │
-│  │ 2. Secret scan    │  │       ┌──────────────────┐
-│  │ 3. Rate limit     │  │──────►│  Audit Store     │
-│  │ 4. Policy (YAML   │  │       │  JSONL + index   │
-│  │    or OPA/Rego)   │  │       └──────────────────┘
-│  │ 5. Approval queue │  │
-│  │ 6. Audit          │  │       ┌──────────────────┐
+│  │ 2. Policy (YAML   │  │       ┌──────────────────┐
+│  │    or OPA/Rego)   │  │──────►│  Audit Store     │
+│  │ 3. Secret scan    │  │       │  JSONL + index   │
+│  │ 4. Rate limit     │  │       └──────────────────┘
+│  │ 5. Audit          │  │
+│  │ → approval queue  │  │       ┌──────────────────┐
 │  └───────────────────┘  │──────►│  Metrics         │
 └───────────┬─────────────┘       │  (Prom, planned) │
             │ forwards allowed    └──────────────────┘
@@ -58,7 +58,8 @@ laptop install to a fleet deployment. Companion to [ROADMAP.md](ROADMAP.md).
 
 | Component | Package | Responsibility |
 |---|---|---|
-| CLI | `cmd/agentguard/cli` | Subcommands: `proxy`, `httpproxy`, `serve`, `dashboard`, `check`, `version` |
+| CLI | `cmd/agentguard/cli` | Subcommands: `preflight`, `discover`, `rules`, `lock`, `proxy`, `httpproxy`, `serve`, `dashboard`, `check`, `version` |
+| Agent-layer scanner | `pkg/scan` | File classification, YAML rule pack + built-in checks, `agent.lock`, machine discovery, text/JSON/SARIF output |
 | stdio proxy | `internal/proxy/stdio` | MITM between host stdin/stdout and subprocess |
 | HTTP proxy | `internal/proxy/http` | Reverse proxy for MCP Streamable HTTP transport |
 | JSON-RPC codec | `internal/jsonrpc` | Parse + build MCP messages |
@@ -74,18 +75,21 @@ laptop install to a fleet deployment. Companion to [ROADMAP.md](ROADMAP.md).
 
 1. AI host writes a JSON-RPC line to AgentGuard's stdin (or POSTs via HTTP).
 2. `ParseFilter` extracts `method`, `tool`, `arguments` from the raw bytes.
-3. `SecretScannerFilter` inspects arguments for credential patterns + high
-   Shannon entropy tokens.
-4. `RateLimitFilter` increments sliding-window counters (global + per-tool).
-5. `PolicyFilter` evaluates YAML or OPA rules against `EvalInput`, produces
-   `Verdict { allow | deny | ask | log }`.
-6. `AuditFilter` appends a record to the JSONL log and fans out to SSE
-   subscribers.
+3. `PolicyFilter` evaluates YAML or OPA rules against `EvalInput`, produces
+   `Verdict { allow | deny | ask | log }`. A `deny` or `ask` halts the
+   remaining checks, so policy decisions take precedence.
+4. `SecretScannerFilter` (when enabled) inspects arguments for credential
+   patterns + high Shannon entropy tokens and turns the verdict into `deny`.
+5. `RateLimitFilter` (when configured) increments sliding-window counters
+   (global + per-tool) and denies once a limit is exceeded.
+6. `AuditFilter` always runs last: it appends a record to the JSONL log and
+   fans out to SSE subscribers.
 7. The proxy loop acts on the verdict:
    - `allow` / `log` → forward to real server, stream response back
    - `deny` → synthesize JSON-RPC error, return to host, never forward
    - `ask` → publish to approval queue, block until approver decides or
-     `approval_timeout` elapses, then allow or deny accordingly
+     `approval_timeout` elapses, then allow or deny accordingly (stdio
+     proxy; the HTTP proxy currently answers `ask` with a deny)
 
 ### Concurrency model
 
