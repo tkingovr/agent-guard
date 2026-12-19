@@ -1,0 +1,155 @@
+name: AgentGuard
+description: Scan the agent layer of your repository (CLAUDE.md, AGENTS.md, skills, MCP servers, agent settings) and fail on poisoned files or unreviewed changes.
+author: tkingovr
+branding:
+  icon: shield
+  color: green
+
+inputs:
+  path:
+    description: Directory to scan, relative to the workspace.
+    default: "."
+  preflight:
+    description: Run `agentguard preflight` (poisoned agent files, risky settings, unsafe MCP servers).
+    default: "true"
+  fail-on:
+    description: Fail when a preflight finding is at or above this severity (none, info, low, medium, high, critical).
+    default: "high"
+  lock-check:
+    description: Run `agentguard lock --check`. "auto" runs it only when agent.lock exists; "true" requires it; "false" skips it.
+    default: "auto"
+  rules:
+    description: Optional directory of additional YAML rules, relative to the workspace.
+    default: ""
+  sarif-file:
+    description: Where to write the SARIF report.
+    default: agentguard.sarif
+  upload-sarif:
+    description: Upload the SARIF report to GitHub code scanning. Needs `permissions. security-events. write` and code scanning enabled for the repository.
+    default: "false"
+
+outputs:
+  findings:
+    description: Number of preflight findings (all severities).
+    value: ${{ steps.scan.outputs.findings }}
+  blocking-findings:
+    description: Number of preflight findings at or above fail-on.
+    value: ${{ steps.scan.outputs.blocking }}
+  lock-status:
+    description: in-sync, drift, missing or skipped.
+    value: ${{ steps.scan.outputs.lock_status }}
+  sarif-file:
+    description: Path of the SARIF report (empty when preflight is disabled).
+    value: ${{ steps.scan.outputs.sarif_file }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Go
+      uses: actions/setup-go@v5
+      with:
+        go-version-file: ${{ github.action_path }}/go.mod
+        cache-dependency-path: ${{ github.action_path }}/go.sum
+
+    - name: Build agentguard
+      shell: bash
+      env:
+        EXE: ${{ runner.os == 'Windows' && '.exe' || '' }}
+      run: |
+        set -euo pipefail
+        out="$RUNNER_TEMP/agentguard-bin"
+        mkdir -p "$out"
+        ref="$(git -C "$GITHUB_ACTION_PATH" rev-parse --short HEAD 2>/dev/null || echo action)"
+        (cd "$GITHUB_ACTION_PATH" && go build -trimpath \
+          -ldflags "-s -w -X github.com/tkingovr/agent-guard/cmd/agentguard/cli.version=action-$ref" \
+          -o "$out/agentguard$EXE" ./cmd/agentguard)
+        echo "AGENTGUARD=$out/agentguard$EXE" >> "$GITHUB_ENV"
+
+    - name: Scan agent layer
+      id: scan
+      shell: bash
+      env:
+        IN_PATH: ${{ inputs.path }}
+        IN_PREFLIGHT: ${{ inputs.preflight }}
+        IN_FAIL_ON: ${{ inputs.fail-on }}
+        IN_LOCK: ${{ inputs.lock-check }}
+        IN_RULES: ${{ inputs.rules }}
+        IN_SARIF: ${{ inputs.sarif-file }}
+      run: |
+        set -uo pipefail
+        ag="$AGENTGUARD"
+        # Scanned files are untrusted. Stop the runner from interpreting
+        # workflow commands (::set-output, ::add-mask, ...) in their content
+        # while agentguard prints it to the log.
+        stop_token="agentguard-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+        quiet() { echo "::stop-commands::$stop_token"; "$@"; local rc=$?; echo "::$stop_token::"; return $rc; }
+        rules=()
+        if [ -n "$IN_RULES" ]; then rules=(--rules "$IN_RULES"); fi
+        failed=0
+
+        if [ "$IN_PREFLIGHT" = "true" ]; then
+          json="$RUNNER_TEMP/agentguard-preflight.json"
+          if ! "$ag" preflight "$IN_PATH" ${rules[@]+"${rules[@]}"} -f json -o "$json" --fail-on none; then
+            echo "::error::agentguard preflight could not scan $IN_PATH"
+            exit 2
+          fi
+          "$ag" preflight "$IN_PATH" ${rules[@]+"${rules[@]}"} -f sarif -o "$IN_SARIF" --fail-on none
+          "$ag" preflight "$IN_PATH" ${rules[@]+"${rules[@]}"} -f markdown --fail-on none >> "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
+
+          # Human-readable report in the log; exit code applies fail-on.
+          if ! quiet "$ag" preflight "$IN_PATH" ${rules[@]+"${rules[@]}"} --fail-on "$IN_FAIL_ON"; then
+            failed=1
+          fi
+
+          total=$(jq '.findings | length' "$json")
+          blocking=0
+          if [ "$IN_FAIL_ON" != "none" ]; then
+            blocking=$(jq --arg min "$IN_FAIL_ON" '
+              {"info":1,"low":2,"medium":3,"high":4,"critical":5} as $rank
+              | [.findings[] | select($rank[.severity] >= $rank[$min])] | length' "$json")
+          fi
+          # Annotate the diff for blocking findings (file-level when there is no line).
+          jq -r --arg min "$IN_FAIL_ON" --arg root "$IN_PATH" '
+            {"info":1,"low":2,"medium":3,"high":4,"critical":5} as $rank
+            | .findings[]
+            | select($min != "none" and $rank[.severity] >= $rank[$min])
+            | "::error file=\(($root + "/" + .file) | ltrimstr("./")),line=\(.line // 1),title=\(.rule_id) \(.title | gsub("[\r\n:,]"; " "))::\(.evidence // .description | gsub("[\r\n%]"; " "))"' "$json" | head -n 50
+
+          echo "findings=$total" >> "$GITHUB_OUTPUT"
+          echo "blocking=$blocking" >> "$GITHUB_OUTPUT"
+          echo "sarif_file=$IN_SARIF" >> "$GITHUB_OUTPUT"
+        else
+          echo "findings=0" >> "$GITHUB_OUTPUT"
+          echo "blocking=0" >> "$GITHUB_OUTPUT"
+          echo "sarif_file=" >> "$GITHUB_OUTPUT"
+        fi
+
+        lockfile="$IN_PATH/agent.lock"
+        status=skipped
+        if [ "$IN_LOCK" = "true" ] || { [ "$IN_LOCK" = "auto" ] && [ -f "$lockfile" ]; }; then
+          if [ ! -f "$lockfile" ]; then
+            status=missing
+            failed=1
+            echo "::error::lock-check is true but $lockfile does not exist. Run 'agentguard lock' and commit agent.lock."
+            printf '### AgentGuard lock\n\n`agent.lock` is missing. Run `agentguard lock` and commit it.\n' >> "$GITHUB_STEP_SUMMARY"
+          else
+            "$ag" lock "$IN_PATH" --check -f markdown >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+            if quiet "$ag" lock "$IN_PATH" --check; then
+              status=in-sync
+            else
+              status=drift
+              failed=1
+              echo "::error file=$lockfile::The agent layer changed since agent.lock was last accepted. Review the changes, run 'agentguard lock' and commit agent.lock."
+            fi
+          fi
+        fi
+        echo "lock_status=$status" >> "$GITHUB_OUTPUT"
+        exit $failed
+
+    - name: Upload SARIF to code scanning
+      if: always() && inputs.upload-sarif == 'true' && inputs.preflight == 'true'
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: ${{ inputs.sarif-file }}
+        category: agentguard

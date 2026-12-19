@@ -13,18 +13,21 @@ type Format string
 
 // Supported output formats.
 const (
-	FormatText  Format = "text"
-	FormatJSON  Format = "json"
-	FormatSARIF Format = "sarif"
+	FormatText     Format = "text"
+	FormatJSON     Format = "json"
+	FormatSARIF    Format = "sarif"
+	FormatMarkdown Format = "markdown"
 )
 
 // ParseFormat validates a format name.
 func ParseFormat(s string) (Format, error) {
 	switch f := Format(strings.ToLower(s)); f {
-	case FormatText, FormatJSON, FormatSARIF:
+	case FormatText, FormatJSON, FormatSARIF, FormatMarkdown:
 		return f, nil
+	case "md":
+		return FormatMarkdown, nil
 	}
-	return "", fmt.Errorf("unknown format %q (want text, json or sarif)", s)
+	return "", fmt.Errorf("unknown format %q (want text, json, sarif or markdown)", s)
 }
 
 // Write renders the report in the given format.
@@ -36,6 +39,8 @@ func Write(w io.Writer, r *Report, f Format) error {
 		return enc.Encode(r)
 	case FormatSARIF:
 		return writeSARIF(w, r)
+	case FormatMarkdown:
+		return writeMarkdown(w, r)
 	default:
 		return writeText(w, r)
 	}
@@ -278,4 +283,70 @@ func pascalCase(s string) string {
 		b.WriteString(strings.ToUpper(w[:1]) + w[1:])
 	}
 	return b.String()
+}
+
+// ---------------------------------------------------------------------------
+// Markdown — for GitHub job summaries and pull request comments.
+
+var severityIcon = map[Severity]string{
+	SeverityCritical: "🔴", SeverityHigh: "🟠", SeverityMedium: "🟡", SeverityLow: "🔵", SeverityInfo: "⚪",
+}
+
+// mdEscape makes attacker-controlled text safe inside a Markdown table cell:
+// no HTML, no table breaks, no code-span or emphasis tricks.
+func mdEscape(s string) string {
+	r := strings.NewReplacer(
+		"&", "&amp;", "<", "&lt;", ">", "&gt;", "|", "\\|", "`", "\\`",
+		"*", "\\*", "_", "\\_", "[", "\\[", "]", "\\]", "\n", " ", "\r", " ",
+	)
+	return r.Replace(sanitizeEvidence(s))
+}
+
+func writeMarkdown(w io.Writer, r *Report) error {
+	var b strings.Builder
+	title := "AgentGuard preflight"
+	if r.Kind == "discover" {
+		title = "AgentGuard discover"
+	}
+	fmt.Fprintf(&b, "### %s\n\n", title)
+	fmt.Fprintf(&b, "%d agent files scanned", r.FilesScanned)
+	if len(r.Findings) == 0 {
+		b.WriteString(" — **no findings** ✅\n")
+		_, err := io.WriteString(w, b.String())
+		return err
+	}
+	c := r.Counts()
+	var parts []string
+	for _, s := range Severities {
+		if c[s] > 0 {
+			parts = append(parts, fmt.Sprintf("%s %d %s", severityIcon[s], c[s], s))
+		}
+	}
+	fmt.Fprintf(&b, " — %s\n\n", strings.Join(parts, " · "))
+	b.WriteString("| Severity | Rule | Finding | Location |\n|---|---|---|---|\n")
+	for _, f := range r.Findings {
+		loc := f.File
+		if f.Line > 0 {
+			loc = fmt.Sprintf("%s:%d", f.File, f.Line)
+		}
+		fmt.Fprintf(&b, "| %s %s | %s | %s | %s |\n", severityIcon[f.Severity], f.Severity, f.RuleID, mdEscape(f.Title), mdEscape(loc))
+	}
+	b.WriteString("\n<details><summary>Evidence and fixes</summary>\n\n")
+	for _, f := range r.Findings {
+		loc := f.File
+		if f.Line > 0 {
+			loc = fmt.Sprintf("%s:%d", f.File, f.Line)
+		}
+		fmt.Fprintf(&b, "- **%s** %s (%s)", f.RuleID, mdEscape(f.Title), mdEscape(loc))
+		if f.Evidence != "" {
+			fmt.Fprintf(&b, "<br>Evidence: %s", mdEscape(f.Evidence))
+		}
+		if f.Remediation != "" {
+			fmt.Fprintf(&b, "<br>Fix: %s", mdEscape(f.Remediation))
+		}
+		b.WriteString("\n")
+	}
+	b.WriteString("\n</details>\n")
+	_, err := io.WriteString(w, b.String())
+	return err
 }

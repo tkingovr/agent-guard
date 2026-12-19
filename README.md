@@ -131,6 +131,7 @@ A few useful variations:
 agentguard preflight .                              # readable report
 agentguard preflight . --format json                # for scripts
 agentguard preflight . --format sarif -o ag.sarif   # for GitHub code scanning
+agentguard preflight . --format markdown            # for job summaries and PR comments
 agentguard preflight . --fail-on medium             # exit 1 at medium or above (for CI)
 agentguard preflight . --rules ./my-rules           # add your own rules
 agentguard discover                                 # check this machine instead of a repo
@@ -178,18 +179,56 @@ the change.
 
 ### In CI
 
+On GitHub, add the AgentGuard Action to a workflow:
+
 ```yaml
-- name: AgentGuard preflight
-  run: agentguard preflight . --format sarif -o agentguard.sarif --fail-on high
-- name: Agent layer unchanged since review
-  run: agentguard lock --check
-- uses: github/codeql-action/upload-sarif@v3
-  if: always()
-  with:
-    sarif_file: agentguard.sarif
+# .github/workflows/agentguard.yml
+name: AgentGuard
+on: [pull_request, push]
+permissions:
+  contents: read
+jobs:
+  agent-layer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: tkingovr/agent-guard@main   # pin a release tag or commit SHA once there is one
+        with:
+          fail-on: high        # none | info | low | medium | high | critical
+          lock-check: auto     # runs `lock --check` when agent.lock exists
 ```
 
-A GitHub Action that does all of this in a single `uses:` line is on the way.
+It runs `preflight`, plus `lock --check` if you've committed an `agent.lock`.
+Findings appear as a table in the job summary and as annotations on the files
+they're in. The job fails on anything at or above `fail-on`, and on
+agent-layer changes nobody has accepted yet.
+
+The repository being scanned is untrusted, so the Action prints its content
+with workflow commands switched off. A poisoned file can't use the log to
+inject `::set-output`-style commands into your workflow.
+
+| Input | Default | What it does |
+|---|---|---|
+| `path` | `.` | Directory to scan |
+| `preflight` | `true` | Run `preflight` |
+| `fail-on` | `high` | Lowest severity that fails the job |
+| `lock-check` | `auto` | `auto` (only if `agent.lock` exists), `true` (lockfile required) or `false` |
+| `rules` | | An extra directory of YAML rules |
+| `sarif-file` | `agentguard.sarif` | Where to write the SARIF report |
+| `upload-sarif` | `false` | Upload to GitHub code scanning (needs `security-events: write` and code scanning turned on) |
+
+It also sets the outputs `findings`, `blocking-findings`, `lock-status`
+(`in-sync`, `drift`, `missing` or `skipped`) and `sarif-file`.
+
+The Action builds AgentGuard from source with `actions/setup-go`, which also
+changes the Go version for the rest of the job. If your own build needs a
+different Go, give AgentGuard a job of its own.
+
+On any other CI system, install the binary and run:
+
+```bash
+agentguard preflight . --fail-on high && agentguard lock --check
+```
 
 ## Guard tool calls while the agent runs
 
@@ -373,7 +412,8 @@ is meant to grow from one laptop to a whole team.
 
 ## What's next
 
-- Ship the GitHub Action and tag a first release with prebuilt binaries.
+- Tag a first release with prebuilt binaries, so installs and the GitHub
+  Action can be pinned to a version.
 - Add a login to the dashboard, so the firewall is safe to rely on day to day.
 - `agentguard harden`: turn your real agent sessions into least-privilege
   permission files for Claude Code, Cursor and Codex.
