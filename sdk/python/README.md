@@ -4,14 +4,16 @@ Python client for [AgentGuard](https://github.com/tkingovr/agent-guard) — fire
 
 ## Install
 
+The SDK isn't on PyPI yet. Install it from a clone of the repository:
+
 ```bash
-pip install agentguard
+pip install ./sdk/python
 
 # With LangChain support
-pip install agentguard[langchain]
+pip install "./sdk/python[langchain]"
 
 # With CrewAI support
-pip install agentguard[crewai]
+pip install "./sdk/python[crewai]"
 ```
 
 ## Quick Start

@@ -32,3 +32,7 @@ __pycache__/
 
 # Desktop app build output
 desktop/build/
+
+# Python packaging output (pip install ./sdk/python)
+*.egg-info/
+sdk/python/build/
