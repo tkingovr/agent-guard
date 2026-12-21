@@ -1,6 +1,7 @@
 # AgentGuard Roadmap
 
-This document describes the MVP (1.0) target and the phased roadmap beyond it.
+This document describes what's next for the scanner, the 1.0 target for the
+firewall, and what comes after.
 For a scalable deployment reference, see [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ---
@@ -37,7 +38,7 @@ Next, in order:
    CI on drift. Follow-up: pin MCP *tool descriptions* (needs live
    introspection, item 4) to catch rug-pulls on the server side.
 2. ~~**GitHub Action**~~ — shipped (`action.yml`, self-tested on Linux,
-   macOS and Windows). Follow-up: tag `v0.x` releases so users can pin, and
+   macOS and Windows) and released as `v0.1.0`. Follow-up: have the Action
    download release binaries instead of building from source.
 3. **`agentguard harden`** — read past agent sessions and generate
    least-privilege permission files for Claude Code, Cursor and Codex from one
@@ -58,9 +59,9 @@ AI host and trust in production on a single machine.
 
 ### Must-have for 1.0
 
-- [ ] **Dashboard authentication.** Token-based auth (`AGENTGUARD_DASHBOARD_TOKEN`)
-      with CSRF protection. A local dashboard that any browser tab can hit is a
-      DNS-rebinding hazard for a security product.
+- [x] **Dashboard authentication.** Token-based auth (`AGENTGUARD_DASHBOARD_TOKEN`,
+      or a random per-run token printed as a login link), same-origin checks on
+      state changes, and a Host check against DNS rebinding.
 - [ ] **Policy hot-reload.** `SIGHUP` or filesystem watch reloads config without
       dropping the proxy connection. Table stakes for iterative policy authoring.
 - [ ] **Prometheus `/metrics` endpoint.** Counters for verdicts per rule/tool,
@@ -91,96 +92,32 @@ AI host and trust in production on a single machine.
 
 ### Explicitly out of scope for 1.0
 
-- Multi-instance / clustered deployments (see Phase 3)
-- Persistent storage beyond JSONL (see Phase 3)
-- Cryptographic agent identity (see Phase 2)
+- Multi-instance / clustered deployments
+- Persistent storage beyond JSONL
+- Cryptographic agent identity
 - Hosted SaaS (intentionally: AgentGuard stays open source end-to-end)
 
 ---
 
-## Phase 1 — Observability & Reach (1.1 – 1.3)
+## After 1.0
 
-Goal: make AgentGuard production-friendly for teams and easy to integrate.
+Driven by what 1.0 users ask for. Likely candidates:
 
-- **OpenTelemetry traces.** Every filter chain produces a trace with filter
-  spans; denials carry the matched rule as an attribute. OTel deps already
-  present.
-- **Notification sinks.** Slack, Discord, PagerDuty, generic webhooks on
-  `deny`/`ask`/high-entropy-secret events. Pluggable `Sink` interface.
-- **Go SDK.** First-class Go module for programmatic embedding (`agentguard.Check`,
-  `agentguard.Chain`).
-- **SSE → WebSocket upgrade path.** Dashboard handles dropped connections more
-  gracefully over flaky networks.
-- **RBAC on the dashboard.** Viewer / approver / admin roles, backed by static
-  tokens for now (OIDC in Phase 3).
-- **Audit log sinks.** Ship audit records to S3, CloudWatch, Loki, Splunk, or a
-  generic syslog target in addition to JSONL.
+- **Notification sinks.** Slack, webhooks and similar on `deny`, `ask` and
+  secret-detected events.
 - **Replay mode.** `agentguard replay <audit.jsonl>` re-runs recorded traffic
-  against a new policy — lets users safely test policy changes.
-- **Policy linter & test framework.** `.agentguard-test.yaml` files describe
-  expected verdicts for sample inputs; `agentguard test` runs them in CI.
+  against a new policy, so policy changes can be tested safely.
+- **Policy tests.** `agentguard test` checks expected verdicts for sample
+  calls in CI.
+- **Audit log sinks.** Ship records to syslog, S3 or Loki as well as JSONL.
+- **OpenTelemetry traces** for the filter chain.
+- **Dashboard roles.** Viewer and approver tokens.
 
----
+## Later
 
-## Phase 2 — Identity & Provenance (1.4 – 1.6)
-
-Goal: make every agent action cryptographically attributable.
-
-- **Agent identity.** Each agent gets a signed identity (Ed25519 keypair).
-  Policies can match on `agent.id`, `agent.team`, `agent.trust_level`.
-- **Capability tokens.** Short-lived, scoped, revocable tokens that authorize
-  an agent to perform a specific action class. Think macaroons / biscuit-auth.
-- **Signed audit log.** Each record is hash-chained to the previous and
-  periodically notarized (Rekor transparency log or local Merkle root). Gives
-  the audit stream the tamper-evidence regulators and insurers will demand.
-- **Human-in-the-loop receipts.** When a human approves an `ask`, the approval
-  is signed with the approver's key and bound to the request hash. Provable
-  later: "a real human approved this wire transfer at this time."
-- **Tool provenance.** When an MCP tool is registered, AgentGuard records its
-  source (npm package + version, binary hash, remote URL) so policies can
-  match on `tool.source` and users can audit their agent's supply chain.
-- **Memory-write inspection.** Filter outbound writes to agent long-term
-  memory stores (inspired by the memory-poisoning threat class) — AgentGuard
-  can veto suspicious memory updates before they persist.
-
----
-
-## Phase 3 — Fleet & Federation (2.0)
-
-Goal: single-node tool becomes deployable infrastructure for orgs and
-communities.
-
-- **Control plane / data plane split.** Policy server ships signed policy
-  bundles to many AgentGuard workers. Workers remain fully functional offline
-  with a cached bundle.
-- **Pluggable storage.** Audit store behind a `Store` interface:
-  PostgreSQL, ClickHouse, S3/MinIO, SQLite (default local).
-- **SPIFFE / SPIRE integration.** Workload identity for multi-cluster
-  AgentGuard deployments; reuses existing org PKI.
-- **OIDC for the dashboard.** Delegate auth to Okta, Keycloak, Auth0, GitHub.
-- **Multi-tenant isolation.** One AgentGuard cluster serves many teams with
-  tenant-scoped policies, audit logs, and approval queues.
-- **Kubernetes-native deployment.** Helm chart + operator. Sidecar pattern for
-  in-cluster agent workloads; standalone service for remote MCP traffic.
-- **Federation.** Cross-org agent trust: mutual attestation, revocation lists,
-  shared deny-feeds. Inspired by CT logs and SPIRE federation.
-
----
-
-## Phase 4 — Intelligence (2.x+)
-
-Goal: AgentGuard learns. Entirely community-owned data where feasible.
-
-- **Behavioral anomaly detection.** On-device ML flags outliers in an agent's
-  tool-call distribution, argument entropy, timing, and chain depth.
-- **Prompt-injection classifier.** Optional inbound filter inspects tool
-  arguments for known jailbreak / injection patterns. Ships with an
-  open-weights base model.
-- **Community threat feed.** Opt-in, signed feed of known-bad patterns,
-  malicious npm packages shipping as MCP servers, compromised tool versions.
-  Federated, not centralized.
-- **Policy co-pilot.** LLM-assisted policy authoring: propose policy diffs
-  from recent audit traffic; human reviews and merges.
+Larger ideas, such as signed agent identity, signed approval receipts, tool
+provenance and multi-instance deployments, are deliberately not planned yet.
+They will be revisited once single-machine use is proven.
 
 ---
 

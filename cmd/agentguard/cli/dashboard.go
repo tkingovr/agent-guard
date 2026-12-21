@@ -87,6 +87,10 @@ func runDashboard(cmd *cobra.Command, args []string) error {
 		cancel()
 	}()
 
-	dash := dashboard.NewServer(cfg.DashboardAddr, auditStore, aq, engine, logger)
+	token, err := dashboardToken(cfg.DashboardAddr)
+	if err != nil {
+		return err
+	}
+	dash := dashboard.NewServer(cfg.DashboardAddr, token, auditStore, aq, engine, logger)
 	return dash.ListenAndServe(ctx)
 }

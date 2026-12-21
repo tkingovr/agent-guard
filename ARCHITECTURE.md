@@ -132,7 +132,7 @@ in here.
 
 ### `audit.Store`
 
-JSONL store today. Phase 3 adds PostgreSQL, ClickHouse, S3, Loki, syslog
+JSONL store today. Later work could add PostgreSQL, ClickHouse, S3, Loki, syslog
 implementations behind the same interface.
 
 ### `approval.Backend` (planned)
@@ -161,7 +161,7 @@ policies or replacing the binary.
 
 **Target user:** individual developer, security-conscious AI power user.
 
-### Tier 2 — Team (Phase 1 & early Phase 3)
+### Tier 2 — Team (after 1.0)
 
 - Each developer still runs AgentGuard locally.
 - Central policy repository (git). `agentguard` pulls the latest signed bundle
@@ -172,7 +172,7 @@ policies or replacing the binary.
 
 **Target user:** small engineering team standardizing agent guardrails.
 
-### Tier 3 — Org / fleet (Phase 3)
+### Tier 3 — Org / fleet (not planned yet)
 
 - **Control plane:** `agentguard-control` service owns policy bundles, signs
   them, serves them over HTTPS with mTLS or OIDC auth. Stores audit metadata
@@ -188,7 +188,7 @@ policies or replacing the binary.
 **Target user:** platform / security team rolling out MCP tooling across a
 company.
 
-### Tier 4 — Federation (Phase 3+ / Phase 4)
+### Tier 4 — Federation (not planned yet)
 
 - Cross-org agent identity federation (SPIFFE federation, verifiable
   credentials).
@@ -204,16 +204,18 @@ equivalent for AI agents).
 
 ## Security considerations
 
-- **Dashboard exposure.** Today the dashboard listens on `127.0.0.1` without
-  auth. Before 1.0, the dashboard requires a token (see ROADMAP). CSRF tokens
-  on all state-changing endpoints.
+- **Dashboard exposure.** The dashboard listens on `127.0.0.1` and requires a
+  token: `AGENTGUARD_DASHBOARD_TOKEN`, or a random one per run printed as a
+  login link. Browsers get an HttpOnly, SameSite=Strict session cookie;
+  state-changing requests must be same-origin; non-loopback `Host` headers are
+  refused on a loopback listener; pages can't be framed.
 - **Host isolation.** AgentGuard runs with the privileges of the calling AI
   host. It does not grant capabilities; it only restricts them. Never run
   the AI host as root to compensate for AgentGuard.
 - **Policy tampering.** Local policy files are trusted as much as the host
-  filesystem. Fleet deployments verify signed bundles (Phase 3).
+  filesystem. Fleet deployments would verify signed bundles.
 - **Audit integrity.** JSONL is append-only but not tamper-evident. Signed
-  hash-chain lands in Phase 2.
+  hash-chain is a 1.0 nice-to-have.
 - **Secret scanner false positives.** Entropy-based matches can flag legitimate
   long random strings. Users can narrow the scanner with per-rule exemptions.
 - **Side channels.** AgentGuard does not defend against timing or resource
@@ -230,8 +232,8 @@ equivalent for AI agents).
 - `testdata/` holds JSON-RPC fixtures, mock MCP server, sample policies.
 - Integration tests spin up the proxy with a mock server subprocess and
   validate end-to-end verdicts.
-- Phase 1 adds a policy test framework (`agentguard test`) usable in
-  downstream repos to gate policy changes in CI.
+- A policy test framework (`agentguard test`) is planned after 1.0, so
+  downstream repos can gate policy changes in CI.
 
 ---
 

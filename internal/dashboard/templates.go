@@ -18,6 +18,19 @@ var pageTmpls = map[string]*template.Template{
 	"policy":   template.Must(template.New("policy").Funcs(funcMap).Parse(navHTML + policyHTML)),
 }
 
+var loginTmpl = template.Must(template.New("login").Parse(loginHTML))
+
+func renderLogin(w http.ResponseWriter, errMsg string, status int) {
+	var buf bytes.Buffer
+	if err := loginTmpl.Execute(&buf, map[string]any{"Error": errMsg}); err != nil {
+		http.Error(w, "template error: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	_, _ = buf.WriteTo(w)
+}
+
 func renderPage(w http.ResponseWriter, name string, data map[string]any) {
 	tmpl, ok := pageTmpls[name]
 	if !ok {
@@ -45,6 +58,7 @@ const navHTML = `{{define "nav"}}
             <a href="/audit" class="px-3 py-2 rounded hover:bg-gray-800 {{if eq .Page "audit"}}bg-gray-800 text-white{{else}}text-gray-400{{end}}">Audit Log</a>
             <a href="/approval" class="px-3 py-2 rounded hover:bg-gray-800 {{if eq .Page "approval"}}bg-gray-800 text-white{{else}}text-gray-400{{end}}">Approvals</a>
             <a href="/policy" class="px-3 py-2 rounded hover:bg-gray-800 {{if eq .Page "policy"}}bg-gray-800 text-white{{else}}text-gray-400{{end}}">Policy</a>
+            <form method="post" action="/logout"><button type="submit" class="px-3 py-2 rounded hover:bg-gray-800 text-gray-400">Log out</button></form>
         </div>
     </div>
 </nav>
@@ -192,3 +206,33 @@ const policyHTML = headHTML + `
     <pre class="font-mono text-sm text-gray-300 whitespace-pre-wrap">{{.PolicyYAML}}</pre>
 </div>
 ` + footHTML
+
+// loginHTML has no external scripts: it is the one page shown before the
+// user has proved they hold the token.
+const loginHTML = `<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AgentGuard Dashboard: log in</title>
+    <style>
+        body { background:#0f172a; color:#e2e8f0; font-family:system-ui,sans-serif; display:flex; min-height:100vh; align-items:center; justify-content:center; margin:0; }
+        form { background:#111827; border:1px solid #374151; border-radius:8px; padding:2rem; width:24rem; }
+        h1 { font-size:1.25rem; margin:0 0 .5rem; }
+        p { color:#9ca3af; font-size:.875rem; line-height:1.4; }
+        input { width:100%; box-sizing:border-box; padding:.5rem; margin:.5rem 0 1rem; background:#1f2937; border:1px solid #4b5563; border-radius:4px; color:#e2e8f0; font-family:monospace; }
+        button { padding:.5rem 1rem; background:#2563eb; color:white; border:0; border-radius:4px; font-weight:bold; cursor:pointer; }
+        .err { color:#fca5a5; }
+    </style>
+</head>
+<body>
+<form method="post" action="/login">
+    <h1>AgentGuard Dashboard</h1>
+    <p>Paste the dashboard token. AgentGuard prints a login link with it at startup, or uses <code>AGENTGUARD_DASHBOARD_TOKEN</code> if you set it.</p>
+    {{if .Error}}<p class="err">{{.Error}}</p>{{end}}
+    <label for="token">Token</label>
+    <input id="token" name="token" type="password" autocomplete="current-password" autofocus required>
+    <button type="submit">Log in</button>
+</form>
+</body>
+</html>`

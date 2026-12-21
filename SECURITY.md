@@ -88,13 +88,16 @@ AgentGuard assumes:
   injection or compromised plugins.
 - The MCP server is **semi-trusted**. It may be buggy or over-permissive, but
   not actively malicious under normal operation. Supply-chain compromise of an
-  MCP server is a concern and is mitigated by tool provenance (Phase 2).
+  MCP server is a concern and is mitigated by tool provenance (see "Later" in ROADMAP).
 - The user running AgentGuard is **trusted**. AgentGuard runs with the user's
   privileges.
 - The policy file is **trusted** and loaded from a path the user controls. In
   fleet deployments (Tier 3), signed policy bundles replace this assumption.
-- The dashboard is **local-only by default**. Exposing it on non-loopback
-  addresses without authentication is a user configuration error.
+- The dashboard is **local-only by default** and every request needs the
+  dashboard token (bearer header or the session cookie `/login` sets). When it
+  listens on loopback it also refuses non-loopback `Host` headers (DNS
+  rebinding). It serves plain HTTP: exposing it on a non-loopback address
+  without a TLS-terminating proxy in front is a user configuration error.
 
 AgentGuard defends against:
 

@@ -192,7 +192,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: tkingovr/agent-guard@main   # pin a release tag or commit SHA once there is one
+      - uses: tkingovr/agent-guard@v0.1.1   # or pin a commit SHA
         with:
           fail-on: high        # none | info | low | medium | high | critical
           lock-check: auto     # runs `lock --check` when agent.lock exists
@@ -256,6 +256,8 @@ To try it:
 ```bash
 # Proxy plus the dashboard on http://127.0.0.1:8080
 agentguard serve -c configs/default.yaml -- npx @modelcontextprotocol/server-filesystem ~/projects
+# Open the login link it prints (http://127.0.0.1:8080/login?token=...).
+# Set AGENTGUARD_DASHBOARD_TOKEN to keep the same token across runs.
 
 # Just the proxy
 agentguard proxy -c configs/default.yaml -- npx @modelcontextprotocol/server-filesystem ~/projects
@@ -344,17 +346,22 @@ Every decision is appended to a JSONL log, one file per day, under
 `~/.agentguard/logs`. The dashboard streams it live, shows the approval
 queue and the loaded policy, and keeps some simple stats.
 
+The dashboard needs a login. Each run prints a one-time login link, or you
+can set your own token in `AGENTGUARD_DASHBOARD_TOKEN`. Browsers get a
+session cookie; scripts send `Authorization: Bearer <token>`.
+
 ### Calling it from your own code
 
 If you build agents yourself, the [Python SDK](sdk/python/) asks the
 dashboard's `/api/v1/check` endpoint before a tool runs, with ready-made
-hooks for LangChain and CrewAI and a plain decorator for anything else. It
+hooks for LangChain and CrewAI and a plain decorator for anything else. Give
+it the dashboard token with `token=` or `AGENTGUARD_DASHBOARD_TOKEN`. It
 isn't on PyPI yet, so install it from the repo with `pip install ./sdk/python`.
 
 ### Current limits
 
-- The dashboard has no login yet. It listens on `127.0.0.1` only; don't
-  expose it further. Token auth is the first item on the 1.0 list.
+- The dashboard listens on `127.0.0.1` only. It has a login, but it isn't
+  built to be exposed beyond your own machine.
 - Approvals (`ask`) work with the stdio proxy. Through `httpproxy` an `ask`
   is treated as a deny for now.
 - The audit log is append-only but not tamper-evident yet.
@@ -412,9 +419,6 @@ is meant to grow from one laptop to a whole team.
 
 ## What's next
 
-- Tag a first release with prebuilt binaries, so installs and the GitHub
-  Action can be pinned to a version.
-- Add a login to the dashboard, so the firewall is safe to rely on day to day.
 - `agentguard harden`: turn your real agent sessions into least-privilege
   permission files for Claude Code, Cursor and Codex.
 - Start declared MCP servers in a sandbox and scan the tool descriptions they

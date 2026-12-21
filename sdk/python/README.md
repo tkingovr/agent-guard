@@ -21,6 +21,8 @@ pip install "./sdk/python[crewai]"
 ```python
 from agentguard import AgentGuardClient
 
+# The dashboard API needs its token: pass token=..., or set AGENTGUARD_DASHBOARD_TOKEN
+# (the same variable the dashboard reads).
 client = AgentGuardClient("http://127.0.0.1:8080")
 
 # Check a tool call against policy
