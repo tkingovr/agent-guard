@@ -58,9 +58,9 @@ AI host and trust in production on a single machine.
 
 ### Must-have for 1.0
 
-- [ ] **Dashboard authentication.** Token-based auth (`AGENTGUARD_DASHBOARD_TOKEN`)
-      with CSRF protection. A local dashboard that any browser tab can hit is a
-      DNS-rebinding hazard for a security product.
+- [x] **Dashboard authentication.** Token-based auth (`AGENTGUARD_DASHBOARD_TOKEN`,
+      or a random per-run token printed as a login link), same-origin checks on
+      state changes, and a Host check against DNS rebinding.
 - [ ] **Policy hot-reload.** `SIGHUP` or filesystem watch reloads config without
       dropping the proxy connection. Table stakes for iterative policy authoring.
 - [ ] **Prometheus `/metrics` endpoint.** Counters for verdicts per rule/tool,

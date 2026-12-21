@@ -31,7 +31,12 @@ F = TypeVar("F", bound=Callable[..., Any])
 _default_client: AgentGuardClient | None = None
 
 
-def configure(base_url: str = "http://127.0.0.1:8080", *, timeout: float = 10.0) -> None:
+def configure(
+    base_url: str = "http://127.0.0.1:8080",
+    *,
+    timeout: float = 10.0,
+    token: str | None = None,
+) -> None:
     """Configure the default AgentGuard client used by @guard decorators.
 
     Call this once at application startup::
@@ -40,7 +45,7 @@ def configure(base_url: str = "http://127.0.0.1:8080", *, timeout: float = 10.0)
         agentguard.decorator.configure("http://localhost:8080")
     """
     global _default_client
-    _default_client = AgentGuardClient(base_url, timeout=timeout)
+    _default_client = AgentGuardClient(base_url, timeout=timeout, token=token)
 
 
 def _get_client() -> AgentGuardClient:

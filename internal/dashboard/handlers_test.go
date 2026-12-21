@@ -43,7 +43,7 @@ func testServer(t *testing.T) *Server {
 	aq := approval.NewQueue(5 * time.Minute)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	return NewServer(":0", store, aq, engine, logger)
+	return NewServer("127.0.0.1:0", testToken, store, aq, engine, logger)
 }
 
 func TestOverviewPage(t *testing.T) {

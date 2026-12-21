@@ -200,9 +200,11 @@ equivalent for AI agents).
 
 ## Security considerations
 
-- **Dashboard exposure.** Today the dashboard listens on `127.0.0.1` without
-  auth. Before 1.0, the dashboard requires a token (see ROADMAP). CSRF tokens
-  on all state-changing endpoints.
+- **Dashboard exposure.** The dashboard listens on `127.0.0.1` and requires a
+  token: `AGENTGUARD_DASHBOARD_TOKEN`, or a random one per run printed as a
+  login link. Browsers get an HttpOnly, SameSite=Strict session cookie;
+  state-changing requests must be same-origin; non-loopback `Host` headers are
+  refused on a loopback listener; pages can't be framed.
 - **Host isolation.** AgentGuard runs with the privileges of the calling AI
   host. It does not grant capabilities; it only restricts them. Never run
   the AI host as root to compensate for AgentGuard.

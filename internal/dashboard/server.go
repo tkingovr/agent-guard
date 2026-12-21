@@ -2,8 +2,10 @@ package dashboard
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/tkingovr/agent-guard/internal/approval"
 	"github.com/tkingovr/agent-guard/internal/audit"
@@ -18,10 +20,13 @@ type Server struct {
 	approvalQ  *approval.Queue
 	engine     *policy.YAMLEngine
 	addr       string
+	auth       *auth
 }
 
-// NewServer creates a new dashboard server.
-func NewServer(addr string, store audit.Store, aq *approval.Queue, engine *policy.YAMLEngine, logger *slog.Logger) *Server {
+// NewServer creates a new dashboard server. token is required: every request
+// must present it as a bearer header or hold the session cookie that /login
+// sets after checking it. Use GenerateToken when the user hasn't set one.
+func NewServer(addr, token string, store audit.Store, aq *approval.Queue, engine *policy.YAMLEngine, logger *slog.Logger) *Server {
 	s := &Server{
 		mux:        http.NewServeMux(),
 		logger:     logger,
@@ -29,6 +34,7 @@ func NewServer(addr string, store audit.Store, aq *approval.Queue, engine *polic
 		approvalQ:  aq,
 		engine:     engine,
 		addr:       addr,
+		auth:       newAuth(token, addr),
 	}
 	s.registerRoutes()
 	return s
@@ -48,9 +54,13 @@ func (s *Server) registerRoutes() {
 
 // ListenAndServe starts the dashboard HTTP server.
 func (s *Server) ListenAndServe(ctx context.Context) error {
+	if s.auth.token == "" {
+		return errors.New("dashboard: refusing to start without a token")
+	}
 	srv := &http.Server{
-		Addr:    s.addr,
-		Handler: s.mux,
+		Addr:              s.addr,
+		Handler:           s.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
 	}
 
 	go func() {
@@ -62,7 +72,7 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 	return srv.ListenAndServe()
 }
 
-// Handler returns the HTTP handler for embedding in other servers.
+// Handler returns the authenticated HTTP handler for embedding in other servers.
 func (s *Server) Handler() http.Handler {
-	return s.mux
+	return s.auth.wrap(s.mux)
 }
