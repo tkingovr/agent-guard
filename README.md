@@ -48,13 +48,10 @@ point-and-click interface.
 ## Status
 
 AgentGuard is pre-1.0. The scanner, the lockfile and the MCP firewall all work
-and are tested. The first release,
-[v0.1.0](https://github.com/tkingovr/agent-guard/releases/tag/v0.1.0), has
+and are tested. The latest release,
+[v0.1.1](https://github.com/tkingovr/agent-guard/releases/tag/v0.1.1), has
 prebuilt binaries for Linux, macOS and Windows. Flags and the policy format may
 still change a little before 1.0.
-
-One thing to know: the dashboard login was added after v0.1.0. If you're going
-to use the firewall's dashboard, build from `main` until the next release.
 
 If a check is noisy, misses something, or you hit a bug, please
 [open an issue](https://github.com/tkingovr/agent-guard/issues). That
