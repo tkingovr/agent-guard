@@ -15,7 +15,7 @@ AgentGuard already ships a working MCP firewall:
 - OPA/Rego engine as an alternative
 - JSONL audit log with date rotation and live SSE streaming
 - Approval queue with `ask` verdict
-- Web dashboard (HTMX + Tailwind)
+- Web dashboard, embedded in the binary, with live updates
 - Secret scanner (12 patterns + Shannon entropy)
 - Sliding-window rate limiting (global + per-tool)
 - Python SDK with LangChain + CrewAI integrations

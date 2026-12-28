@@ -1,4 +1,4 @@
-.PHONY: build test lint clean install
+.PHONY: build desktop test lint clean install
 
 BINARY := agentguard
 VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
@@ -6,6 +6,11 @@ LDFLAGS := -ldflags "-X github.com/tkingovr/agent-guard/cmd/agentguard/cli.versi
 
 build:
 	go build $(LDFLAGS) -o bin/$(BINARY) ./cmd/agentguard
+
+# macOS needs the extra framework; the Wails CLI adds it by itself.
+desktop: export CGO_LDFLAGS += $(if $(filter Darwin,$(shell uname)),-framework UniformTypeIdentifiers)
+desktop:
+	cd desktop && go build -tags desktop,production -o ../bin/$(BINARY)-desktop .
 
 install:
 	go install $(LDFLAGS) ./cmd/agentguard

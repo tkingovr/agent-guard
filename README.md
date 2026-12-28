@@ -42,6 +42,11 @@ AgentGuard helps at three points:
   stopped on the way out, and everything goes into an audit log you can watch
   in a local dashboard.
 
+To see all three on a made-up project, with nothing to set up, run
+`agentguard demo`. ([Notes for presenting it](docs/demo.md).)
+
+![The dashboard: a held tool call waiting for approval, above blocked and allowed calls](docs/dashboard.jpg)
+
 There's also a small [desktop app](desktop/) that runs the scanner with a
 point-and-click interface.
 
@@ -331,20 +336,27 @@ logs instead of blocking (apart from SSH keys and a couple of obviously
 destructive commands), which is handy for watching what an agent actually
 does before you write rules. [`configs/examples/full.yaml`](configs/examples/full.yaml)
 shows every option. If YAML gets too limiting, point `opa_policy` at an
-OPA/Rego file instead ([example](testdata/policies/example.rego)).
+OPA/Rego file instead ([example](testdata/policies/example.rego)). It replaces
+the YAML rules, and a relative path is relative to the policy file.
 
 Two optional filters run alongside the policy:
 
 - **Secret scanner.** Blocks tool calls whose arguments look like
   credentials: 12 known key formats plus an entropy check for long random
-  strings.
+  strings. The values are masked in the audit log.
 - **Rate limits.** Caps calls per tool, or overall, within a time window.
 
 ### What you get afterwards
 
 Every decision is appended to a JSONL log, one file per day, under
-`~/.agentguard/logs`. The dashboard streams it live, shows the approval
-queue and the loaded policy, and keeps some simple stats.
+`~/.agentguard/logs`, including how each held call ended: approved,
+rejected or timed out. The dashboard updates live and shows the held calls,
+the log and the loaded policy. It loads nothing from the internet.
+
+Each `agentguard serve` has its own dashboard. If its port is taken, it picks a
+free one and prints the link. `agentguard dashboard` shows the combined log of
+all of them, but approvals are answered in the dashboard of the `serve` that
+holds the call.
 
 The dashboard needs a login. Each run prints a one-time login link, or you
 can set your own token in `AGENTGUARD_DASHBOARD_TOKEN`. Browsers get a
@@ -364,6 +376,9 @@ isn't on PyPI yet, so install it from the repo with `pip install ./sdk/python`.
   built to be exposed beyond your own machine.
 - Approvals (`ask`) work with the stdio proxy. Through `httpproxy` an `ask`
   is treated as a deny for now.
+- While a call waits for approval, later messages from the same app to that
+  server wait too.
+- The firewall sees MCP calls only, not an agent's built-in shell or file tools.
 - The audit log is append-only but not tamper-evident yet.
 
 ## How it fits together

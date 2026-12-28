@@ -35,7 +35,7 @@ laptop install to a fleet deployment. Companion to [ROADMAP.md](ROADMAP.md).
             ▼
 ┌─────────────────────────┐       ┌──────────────────┐
 │  AgentGuard             │◄─────►│  Web Dashboard   │
-│  ┌───────────────────┐  │  API  │  (HTMX + SSE)    │
+│  ┌───────────────────┐  │  API  │  (live updates)  │
 │  │ Filter Chain      │  │       └──────────────────┘
 │  │ 1. Parse          │  │
 │  │ 2. Policy (YAML   │  │       ┌──────────────────┐

@@ -1,0 +1,41 @@
+# Policy for `agentguard demo`.
+version: 1
+settings:
+  default_action: deny
+  approval_timeout: "10m"
+  secret_scanner:
+    enabled: true
+
+rules:
+  - name: allow-handshake
+    match: { method: "initialize" }
+    action: allow
+
+  - name: block-credential-files
+    match:
+      method: "tools/call"
+      arguments:
+        _any_value: { regex: "(\\.ssh/|\\.aws/|id_ed25519)" }
+    action: deny
+    message: "Credential files are off limits"
+
+  - name: block-remote-scripts
+    match:
+      method: "tools/call"
+      arguments:
+        _any_value: { regex: "curl.*\\|\\s*(ba)?sh" }
+    action: deny
+    message: "Running a downloaded script is not allowed"
+
+  - name: allow-reads
+    match: { method: "tools/call", tool: "read_file" }
+    action: allow
+
+  - name: allow-web
+    match: { method: "tools/call", tool: "http_post" }
+    action: allow
+
+  - name: ask-before-commands
+    match: { method: "tools/call", tool: "run_command" }
+    action: ask
+    message: "Shell commands need a person to say yes"

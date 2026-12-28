@@ -15,15 +15,20 @@ Everything runs locally; nothing is executed and nothing leaves the machine.
 
 ## Run it
 
-Prerequisites: Go 1.25+, the Wails CLI, and the platform WebView
-(WebKitGTK on Linux; built in on macOS and Windows).
+You need Go 1.25+ and the platform WebView (WebKitGTK on Linux; built in on
+macOS and Windows). From the repository root:
+
+```bash
+make desktop && ./bin/agentguard-desktop
+```
+
+For live reload, or to package an app bundle, use the Wails CLI:
 
 ```bash
 go install github.com/wailsapp/wails/v2/cmd/wails@latest
 wails doctor          # checks the platform dependencies
 
 cd desktop
-go mod tidy           # first time only: resolves Wails and writes go.sum
 wails dev -assetdir frontend/src   # live-reload development
 wails build           # binary in desktop/build/bin/
 ```
