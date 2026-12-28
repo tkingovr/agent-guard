@@ -53,8 +53,10 @@ point-and-click interface.
 ## Status
 
 AgentGuard is pre-1.0. The scanner, the lockfile and the MCP firewall all work
-and are tested, but there's no tagged release yet, so for now you install from
-source. Flags and the policy format may still change a little before 1.0.
+and are tested. The latest release,
+[v0.2.0](https://github.com/tkingovr/agent-guard/releases/tag/v0.2.0), has
+prebuilt binaries for Linux, macOS and Windows. Flags and the policy format may
+still change a little before 1.0.
 
 If a check is noisy, misses something, or you hit a bug, please
 [open an issue](https://github.com/tkingovr/agent-guard/issues). That
@@ -62,10 +64,24 @@ feedback is the most useful thing at this stage.
 
 ## Install
 
-You need Go 1.25 or newer.
+With [Homebrew](https://brew.sh), on macOS or Linux:
 
 ```bash
-go install github.com/tkingovr/agent-guard/cmd/agentguard@latest
+brew install tkingovr/tap/agentguard
+```
+
+Or download the archive for your system from the
+[releases page](https://github.com/tkingovr/agent-guard/releases), unpack it
+and put `agentguard` somewhere on your `PATH`. Each release comes with a
+`checksums.txt` to check the download against. The macOS binaries aren't
+notarized, so macOS may block one you downloaded in a browser; Homebrew and
+`go install` avoid that.
+
+With Go 1.25 or newer you can install it directly instead:
+
+```bash
+go install github.com/tkingovr/agent-guard/cmd/agentguard@latest   # latest release
+go install github.com/tkingovr/agent-guard/cmd/agentguard@main     # newest code
 ```
 
 Or build from a clone:
@@ -75,9 +91,6 @@ git clone https://github.com/tkingovr/agent-guard.git
 cd agent-guard
 make build        # the binary ends up in ./bin/agentguard
 ```
-
-Prebuilt binaries for Linux, macOS and Windows will come with the first
-release.
 
 ## Check a repo before you open it
 
@@ -197,7 +210,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: tkingovr/agent-guard@v0.1.1   # or pin a commit SHA
+      - uses: tkingovr/agent-guard@v0.2.0   # or pin a commit SHA
         with:
           fail-on: high        # none | info | low | medium | high | critical
           lock-check: auto     # runs `lock --check` when agent.lock exists
@@ -284,11 +297,18 @@ like this:
     "filesystem": {
       "command": "agentguard",
       "args": ["serve", "-c", "/path/to/policy.yaml", "--",
-               "npx", "@modelcontextprotocol/server-filesystem", "/Users/you/projects"]
+               "npx", "@modelcontextprotocol/server-filesystem", "/Users/you/projects"],
+      "env": { "AGENTGUARD_DASHBOARD_TOKEN": "a-long-random-string" }
     }
   }
 }
 ```
+
+Here Claude Desktop starts AgentGuard itself, so the login link would end up
+in Claude's MCP log rather than in your terminal. Setting
+`AGENTGUARD_DASHBOARD_TOKEN` gives the dashboard a fixed token instead (make
+one with `openssl rand -hex 32`). Open http://127.0.0.1:8080/login and paste it
+in.
 
 ### Writing a policy
 
@@ -438,7 +458,13 @@ is meant to grow from one laptop to a whole team.
   permission files for Claude Code, Cursor and Codex.
 - Start declared MCP servers in a sandbox and scan the tool descriptions they
   advertise, not just their config.
-- Policy hot-reload, Prometheus metrics, a Docker image and a Homebrew tap.
+- A community rule pack in its own repository, loaded with `--rules`.
+- Scan the agent files of popular public repositories and publish what turns
+  up.
+- Have the GitHub Action download release binaries instead of building from
+  source.
+- For the firewall: policy hot-reload, Prometheus metrics, a TypeScript SDK and a
+  Docker image.
 
 The full plan is in [ROADMAP.md](ROADMAP.md).
 
