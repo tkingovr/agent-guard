@@ -8,14 +8,11 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/tkingovr/agent-guard/internal/approval"
+	"github.com/spf13/cobra"
 	"github.com/tkingovr/agent-guard/internal/audit"
-	"github.com/tkingovr/agent-guard/internal/config"
 	"github.com/tkingovr/agent-guard/internal/dashboard"
 	"github.com/tkingovr/agent-guard/internal/filter"
-	"github.com/tkingovr/agent-guard/internal/policy"
 	stdioproxy "github.com/tkingovr/agent-guard/internal/proxy/stdio"
-	"github.com/spf13/cobra"
 )
 
 var serveCmd = &cobra.Command{
@@ -33,28 +30,9 @@ func init() {
 }
 
 func runServe(cmd *cobra.Command, args []string) error {
-	var cfg *config.Config
-	var err error
-	if cfgFile != "" {
-		cfg, err = config.Load(cfgFile)
-		if err != nil {
-			return fmt.Errorf("loading config: %w", err)
-		}
-	} else {
-		cfg = config.DefaultConfig()
-	}
-
-	var engine *policy.YAMLEngine
-	if cfgFile != "" {
-		engine, err = policy.NewYAMLEngine(cfgFile)
-		if err != nil {
-			return fmt.Errorf("creating policy engine: %w", err)
-		}
-	} else {
-		engine, err = policy.NewYAMLEngineFromPolicy(cfg.PolicyFile)
-		if err != nil {
-			return fmt.Errorf("creating policy engine: %w", err)
-		}
+	cfg, engine, err := loadPolicy()
+	if err != nil {
+		return err
 	}
 
 	auditStore, err := audit.NewJSONLStore(cfg.LogDir)
@@ -63,7 +41,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 	}
 	defer func() { _ = auditStore.Close() }()
 
-	aq := approval.NewQueue(cfg.ApprovalTimeout)
+	aq := newApprovalQueue(cfg, auditStore)
 
 	// Build filter chains
 	chainCfg := filter.ChainConfig{
@@ -89,20 +67,24 @@ func runServe(cmd *cobra.Command, args []string) error {
 	}()
 
 	// Start dashboard in background
-	token, err := dashboardToken(cfg.DashboardAddr)
+	ln, err := listenDashboard(cfg.DashboardAddr)
+	if err != nil {
+		return fmt.Errorf("starting dashboard: %w", err)
+	}
+	token, _, err := dashboardToken(ln.Addr())
 	if err != nil {
 		return err
 	}
-	dash := dashboard.NewServer(cfg.DashboardAddr, token, auditStore, aq, engine, logger)
+	dash := dashboard.NewServer(ln.Addr().String(), token, auditStore, aq, engine, logger)
 	go func() {
-		if err := dash.ListenAndServe(ctx); err != nil {
+		if err := dash.Serve(ctx, ln); err != nil {
 			logger.Error("dashboard error", "error", err)
 		}
 	}()
 
 	logger.Info("starting serve mode",
 		slog.String("command", args[0]),
-		slog.String("dashboard", cfg.DashboardAddr),
+		slog.String("dashboard", ln.Addr().String()),
 	)
 
 	// Start proxy (blocks)

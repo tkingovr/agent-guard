@@ -3,16 +3,13 @@ package cli
 import (
 	"context"
 	"fmt"
-	"os"
+	"net"
 	"os/signal"
 	"syscall"
 
-	"github.com/tkingovr/agent-guard/internal/approval"
-	"github.com/tkingovr/agent-guard/internal/audit"
-	"github.com/tkingovr/agent-guard/internal/config"
-	"github.com/tkingovr/agent-guard/internal/dashboard"
-	"github.com/tkingovr/agent-guard/internal/policy"
 	"github.com/spf13/cobra"
+	"github.com/tkingovr/agent-guard/internal/audit"
+	"github.com/tkingovr/agent-guard/internal/dashboard"
 )
 
 var (
@@ -23,8 +20,11 @@ var (
 var dashboardCmd = &cobra.Command{
 	Use:   "dashboard",
 	Short: "Start the web dashboard only (no proxy)",
-	Long: `Start the web dashboard for viewing audit logs, managing approvals,
-and viewing policy rules. Reads from existing audit log files.`,
+	Long: `Start the web dashboard on its own. It shows the audit log files that proxy,
+serve and httpproxy write, live, and the policy.
+
+Approvals are answered in the dashboard of the 'agentguard serve' process that
+holds the call, not here.`,
 	Example: `  agentguard dashboard -l :8080 -a ~/.agentguard/logs
   agentguard dashboard -c policy.yaml`,
 	RunE: runDashboard,
@@ -37,18 +37,11 @@ func init() {
 }
 
 func runDashboard(cmd *cobra.Command, args []string) error {
-	var cfg *config.Config
-	var err error
-	if cfgFile != "" {
-		cfg, err = config.Load(cfgFile)
-		if err != nil {
-			return fmt.Errorf("loading config: %w", err)
-		}
-	} else {
-		cfg = config.DefaultConfig()
+	cfg, engine, err := loadPolicy()
+	if err != nil {
+		return err
 	}
-
-	if dashAddr != "" {
+	if cmd.Flags().Changed("listen") {
 		cfg.DashboardAddr = dashAddr
 	}
 	if dashLogDir != "" {
@@ -61,36 +54,32 @@ func runDashboard(cmd *cobra.Command, args []string) error {
 	}
 	defer func() { _ = auditStore.Close() }()
 
-	var engine *policy.YAMLEngine
-	if cfgFile != "" {
-		engine, err = policy.NewYAMLEngine(cfgFile)
-		if err != nil {
-			return fmt.Errorf("creating policy engine: %w", err)
-		}
-	} else {
-		engine, err = policy.NewYAMLEngineFromPolicy(cfg.PolicyFile)
-		if err != nil {
-			return fmt.Errorf("creating policy engine: %w", err)
-		}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	ln, err := net.Listen("tcp", cfg.DashboardAddr)
+	if err != nil {
+		return fmt.Errorf("starting dashboard: %w", err)
 	}
 
-	aq := approval.NewQueue(cfg.ApprovalTimeout)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	// The proxies write the log from their own processes.
+	loaded := make(chan struct{})
+	failed := make(chan error, 1)
+	go func() { failed <- auditStore.Follow(ctx, func() { close(loaded) }) }()
+	select {
+	case <-loaded:
+	case err := <-failed:
+		return err
+	}
 	go func() {
-		<-sigCh
-		logger.Info("shutting down dashboard")
-		cancel()
+		if err := <-failed; err != nil {
+			logger.Error("audit log is no longer being followed", "error", err)
+		}
 	}()
 
-	token, err := dashboardToken(cfg.DashboardAddr)
+	token, _, err := dashboardToken(ln.Addr())
 	if err != nil {
 		return err
 	}
-	dash := dashboard.NewServer(cfg.DashboardAddr, token, auditStore, aq, engine, logger)
-	return dash.ListenAndServe(ctx)
+	return dashboard.NewServer(ln.Addr().String(), token, auditStore, nil, engine, logger).Serve(ctx, ln)
 }

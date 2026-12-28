@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"time"
 
@@ -18,7 +19,7 @@ type Server struct {
 	logger     *slog.Logger
 	auditStore audit.Store
 	approvalQ  *approval.Queue
-	engine     *policy.YAMLEngine
+	engine     policy.Engine
 	addr       string
 	auth       *auth
 }
@@ -26,7 +27,8 @@ type Server struct {
 // NewServer creates a new dashboard server. token is required: every request
 // must present it as a bearer header or hold the session cookie that /login
 // sets after checking it. Use GenerateToken when the user hasn't set one.
-func NewServer(addr, token string, store audit.Store, aq *approval.Queue, engine *policy.YAMLEngine, logger *slog.Logger) *Server {
+// aq is nil when no proxy runs in this process, so nothing can be approved.
+func NewServer(addr, token string, store audit.Store, aq *approval.Queue, engine policy.Engine, logger *slog.Logger) *Server {
 	s := &Server{
 		mux:        http.NewServeMux(),
 		logger:     logger,
@@ -43,10 +45,13 @@ func NewServer(addr, token string, store audit.Store, aq *approval.Queue, engine
 func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /", s.handleOverview)
 	s.mux.HandleFunc("GET /audit", s.handleAudit)
-	s.mux.HandleFunc("GET /audit/stream", s.handleAuditStream)
-	s.mux.HandleFunc("GET /approval", s.handleApproval)
-	s.mux.HandleFunc("POST /approval/{id}/approve", s.handleApprovalAction)
-	s.mux.HandleFunc("POST /approval/{id}/deny", s.handleApprovalDenyAction)
+	s.mux.HandleFunc("GET /events", s.handleEvents)
+	s.mux.Handle("GET /assets/", assetHandler())
+	if s.approvalQ != nil {
+		s.mux.HandleFunc("GET /approval", s.handleApproval)
+		s.mux.HandleFunc("POST /approval/{id}/approve", s.settle(s.approvalQ.Approve))
+		s.mux.HandleFunc("POST /approval/{id}/deny", s.settle(s.approvalQ.Deny))
+	}
 	s.mux.HandleFunc("GET /policy", s.handlePolicy)
 	s.mux.HandleFunc("GET /api/v1/stats", s.handleAPIStats)
 	s.mux.HandleFunc("POST /api/v1/check", s.handleAPICheck)
@@ -54,11 +59,20 @@ func (s *Server) registerRoutes() {
 
 // ListenAndServe starts the dashboard HTTP server.
 func (s *Server) ListenAndServe(ctx context.Context) error {
+	ln, err := net.Listen("tcp", s.addr)
+	if err != nil {
+		return err
+	}
+	return s.Serve(ctx, ln)
+}
+
+// Serve is ListenAndServe on a listener that is already open.
+func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	if s.auth.token == "" {
+		_ = ln.Close()
 		return errors.New("dashboard: refusing to start without a token")
 	}
 	srv := &http.Server{
-		Addr:              s.addr,
 		Handler:           s.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
@@ -68,8 +82,11 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 		_ = srv.Close()
 	}()
 
-	s.logger.Info("starting dashboard", "addr", s.addr)
-	return srv.ListenAndServe()
+	s.logger.Info("starting dashboard", "addr", ln.Addr().String())
+	if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
 }
 
 // Handler returns the authenticated HTTP handler for embedding in other servers.

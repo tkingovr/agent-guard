@@ -8,13 +8,10 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/tkingovr/agent-guard/internal/approval"
-	"github.com/tkingovr/agent-guard/internal/audit"
-	"github.com/tkingovr/agent-guard/internal/config"
-	"github.com/tkingovr/agent-guard/internal/filter"
-	"github.com/tkingovr/agent-guard/internal/policy"
-	stdioproxy "github.com/tkingovr/agent-guard/internal/proxy/stdio"
 	"github.com/spf13/cobra"
+	"github.com/tkingovr/agent-guard/internal/audit"
+	"github.com/tkingovr/agent-guard/internal/filter"
+	stdioproxy "github.com/tkingovr/agent-guard/internal/proxy/stdio"
 )
 
 var proxyCmd = &cobra.Command{
@@ -35,30 +32,9 @@ func init() {
 }
 
 func runProxy(cmd *cobra.Command, args []string) error {
-	// Load config
-	var cfg *config.Config
-	var err error
-	if cfgFile != "" {
-		cfg, err = config.Load(cfgFile)
-		if err != nil {
-			return fmt.Errorf("loading config: %w", err)
-		}
-	} else {
-		cfg = config.DefaultConfig()
-	}
-
-	// Create policy engine
-	var engine policy.Engine
-	if cfgFile != "" {
-		engine, err = policy.NewYAMLEngine(cfgFile)
-		if err != nil {
-			return fmt.Errorf("creating policy engine: %w", err)
-		}
-	} else {
-		engine, err = policy.NewYAMLEngineFromPolicy(cfg.PolicyFile)
-		if err != nil {
-			return fmt.Errorf("creating policy engine: %w", err)
-		}
+	cfg, engine, err := loadPolicy()
+	if err != nil {
+		return err
 	}
 
 	// Create audit store
@@ -69,7 +45,7 @@ func runProxy(cmd *cobra.Command, args []string) error {
 	defer func() { _ = auditStore.Close() }()
 
 	// Create approval queue
-	aq := approval.NewQueue(cfg.ApprovalTimeout)
+	aq := newApprovalQueue(cfg, auditStore)
 
 	// Build filter chains
 	chainCfg := filter.ChainConfig{

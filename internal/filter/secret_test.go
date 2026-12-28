@@ -1,6 +1,8 @@
 package filter
 
 import (
+	"strings"
+	"encoding/json"
 	"context"
 	"testing"
 
@@ -164,5 +166,31 @@ func TestExtractStringTokens(t *testing.T) {
 	tokens := extractStringTokens(`{"key": "value", "nested": "hello world"}`)
 	if len(tokens) != 4 {
 		t.Errorf("expected 4 tokens, got %d: %v", len(tokens), tokens)
+	}
+}
+
+func TestSecretScanner_RedactsArguments(t *testing.T) {
+	f := NewSecretScannerFilter()
+	for name, tc := range map[string]struct{ args, secret, keep string }{
+		"key in text":  {`{"url":"https://x.example","body":"id=AKIAIOSFODNN7EXAMPLE"}`, "AKIA", "https://x.example"},
+		"named field":  {`{"user":"sam","password":"hunter2hunter2"}`, "hunter2", "sam"},
+		"nested":       {`{"h":[{"token":"abcdefgh12345678"}],"n":1}`, "abcdefgh", `"n":1`},
+		"high entropy": {`{"a":"ok","b":"q8Zr2LxV9mKp4TnW7sYb3HcJ6dFg1QeA"}`, "q8Zr", `"ok"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			raw := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x","arguments":` + tc.args + `}}`
+			fc := NewFilterContext([]byte(raw), api.DirectionInbound)
+			fc.Arguments = []byte(tc.args)
+			if err := f.Process(context.Background(), fc); err != nil {
+				t.Fatal(err)
+			}
+			got := string(fc.Arguments)
+			if fc.Verdict != api.VerdictDeny || !json.Valid(fc.Arguments) {
+				t.Fatalf("verdict %s, arguments %s", fc.Verdict, got)
+			}
+			if strings.Contains(got, tc.secret) || !strings.Contains(got, tc.keep) {
+				t.Errorf("want %q masked and %q kept, got %s", tc.secret, tc.keep, got)
+			}
+		})
 	}
 }

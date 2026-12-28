@@ -15,12 +15,14 @@ const (
 	StatusApproved Status = "approved"
 	StatusDenied   Status = "denied"
 	StatusTimedOut Status = "timed_out"
+	StatusCanceled Status = "canceled" // the client went away first
 )
 
 // Request represents a pending human approval request.
 type Request struct {
 	ID        string          `json:"id"`
 	CreatedAt time.Time       `json:"created_at"`
+	ExpiresAt time.Time       `json:"expires_at"`
 	Method    string          `json:"method"`
 	Tool      string          `json:"tool,omitempty"`
 	Arguments json.RawMessage `json:"arguments,omitempty"`

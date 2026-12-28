@@ -2,6 +2,7 @@ package filter
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -78,6 +79,7 @@ func (f *SecretScannerFilter) Process(_ context.Context, fc *FilterContext) erro
 			fc.MatchedRule = "secret_scanner:" + p.Name
 			fc.VerdictMessage = fmt.Sprintf("potential secret detected: %s pattern matched", p.Name)
 			fc.Halted = true
+			fc.Arguments = f.redact(fc.Arguments)
 			return nil
 		}
 	}
@@ -88,13 +90,62 @@ func (f *SecretScannerFilter) Process(_ context.Context, fc *FilterContext) erro
 			fc.Verdict = api.VerdictDeny
 			fc.MatchedRule = "secret_scanner:high_entropy"
 			fc.VerdictMessage = fmt.Sprintf("potential secret detected: high-entropy string (%.1f bits) starting with %q",
-				shannonEntropy(token), truncateStr(token, 8))
+				shannonEntropy(token), truncateStr(token, 4))
 			fc.Halted = true
+			fc.Arguments = f.redact(fc.Arguments)
 			return nil
 		}
 	}
 
 	return nil
+}
+
+// redact masks the argument values that hold a secret, so that blocking a leak
+// does not copy it into the audit log and the dashboard.
+func (f *SecretScannerFilter) redact(args json.RawMessage) json.RawMessage {
+	if args == nil {
+		return nil
+	}
+	withheld := json.RawMessage(`"[redacted]"`)
+	var v any
+	if json.Unmarshal(args, &v) != nil {
+		return withheld
+	}
+	out, err := json.Marshal(f.redactValue("", v))
+	if err != nil || f.leaks(string(out)) {
+		return withheld
+	}
+	return out
+}
+
+func (f *SecretScannerFilter) redactValue(key string, v any) any {
+	switch v := v.(type) {
+	case string:
+		// The key is part of the text because some patterns look like `password: ...`.
+		quoted, _ := json.Marshal(v)
+		if f.leaks(v) || f.leaks(`"`+key+`":`+string(quoted)) {
+			return "[redacted]"
+		}
+	case []any:
+		for i := range v {
+			v[i] = f.redactValue(key, v[i])
+		}
+	case map[string]any:
+		for k := range v {
+			v[k] = f.redactValue(k, v[k])
+		}
+	}
+	return v
+}
+
+func (f *SecretScannerFilter) leaks(text string) bool {
+	for _, p := range f.patterns {
+		if p.Regex.MatchString(text) {
+			return true
+		}
+	}
+	_, found := f.findHighEntropyToken(text)
+	return found
 }
 
 // findHighEntropyToken splits text into tokens and checks each for high entropy.

@@ -2,6 +2,7 @@ package approval
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -73,8 +74,8 @@ func TestQueue_Timeout(t *testing.T) {
 	q := NewQueue(100 * time.Millisecond)
 
 	verdict, err := q.Submit(context.Background(), "tools/call", "write_file", "ask-write", "needs approval", nil)
-	if err != nil {
-		t.Fatal(err)
+	if !errors.Is(err, ErrTimedOut) {
+		t.Fatalf("expected ErrTimedOut, got %v", err)
 	}
 	if verdict != api.VerdictDeny {
 		t.Errorf("expected deny on timeout, got %s", verdict)
@@ -140,5 +141,31 @@ func TestQueue_Subscribe(t *testing.T) {
 	pending := q.Pending()
 	if len(pending) > 0 {
 		q.Approve(pending[0].ID)
+	}
+}
+
+func TestQueue_OnDecisionAndOrder(t *testing.T) {
+	q := NewQueue(time.Minute)
+	decided := make(chan Request, 3)
+	q.OnDecision(func(r Request) { decided <- r })
+	for _, tool := range []string{"a", "b", "c"} {
+		go func() { _, _ = q.Submit(context.Background(), "tools/call", tool, "r", "m", nil) }()
+		for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(time.Millisecond) {
+			if p := q.Pending(); len(p) > 0 && p[len(p)-1].Tool == tool {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s never became the newest pending request", tool)
+			}
+		}
+	}
+	if err := q.Approve(q.Pending()[1].ID); err != nil {
+		t.Fatal(err)
+	}
+	if r := <-decided; r.Tool != "b" || r.Status != StatusApproved {
+		t.Errorf("decision hook got %s %s", r.Tool, r.Status)
+	}
+	if p := q.Pending(); len(p) != 2 || p[0].Tool != "a" || p[1].Tool != "c" {
+		t.Errorf("pending out of order: %v", p)
 	}
 }

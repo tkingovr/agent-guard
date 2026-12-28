@@ -100,7 +100,7 @@ var rulesCmd = &cobra.Command{
 
 func init() {
 	for _, c := range []*cobra.Command{preflightCmd, discoverCmd} {
-		c.Flags().StringVarP(&scanFormat, "format", "f", "text", "output format: text, json or sarif")
+		c.Flags().StringVarP(&scanFormat, "format", "f", "text", "output format: text, json, sarif or markdown")
 		c.Flags().StringVarP(&scanOutput, "output", "o", "", "write the report to a file instead of stdout")
 		c.Flags().StringVar(&scanRuleDir, "rules", "", "directory of additional YAML rules")
 	}
@@ -155,6 +155,9 @@ func emit(rep *scan.Report, failOn string) error {
 
 func writeReport(rep *scan.Report, format scan.Format) error {
 	if scanOutput == "" {
+		if format == scan.FormatText {
+			return printReport(rep)
+		}
 		return scan.Write(os.Stdout, rep, format)
 	}
 	f, err := os.Create(scanOutput)
@@ -248,6 +251,6 @@ but flagged: the lock pins their configuration, not the code they download.`,
 func init() {
 	lockCmd.Flags().BoolVar(&lockCheck, "check", false, "compare the agent layer with the lockfile and exit 1 on drift")
 	lockCmd.Flags().StringVar(&lockFile, "lockfile", "", "lockfile path (default: <path>/agent.lock)")
-	lockCmd.Flags().StringVarP(&lockFormat, "format", "f", "text", "output format for --check: text or json")
+	lockCmd.Flags().StringVarP(&lockFormat, "format", "f", "text", "output format for --check: text, json or markdown")
 	rootCmd.AddCommand(lockCmd)
 }

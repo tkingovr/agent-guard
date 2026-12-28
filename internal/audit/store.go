@@ -21,6 +21,9 @@ type Store interface {
 	// The returned function cancels the subscription.
 	Subscribe(ctx context.Context) (<-chan *api.AuditRecord, func())
 
+	// Dir is where the log files are.
+	Dir() string
+
 	// Close shuts down the store and flushes any buffers.
 	Close() error
 }
