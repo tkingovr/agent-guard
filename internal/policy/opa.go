@@ -20,6 +20,8 @@ type OPAEngine struct {
 	mu   sync.RWMutex
 	path string
 
+	source string
+
 	// Compiled query for evaluation
 	query rego.PreparedEvalQuery
 }
@@ -117,6 +119,13 @@ func (e *OPAEngine) Reload(_ context.Context) error {
 	return e.loadSource(string(data))
 }
 
+// Source returns the Rego source of the loaded policy.
+func (e *OPAEngine) Source() string {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.source
+}
+
 func (e *OPAEngine) loadSource(source string) error {
 	// Parse to validate
 	_, err := ast.ParseModuleWithOpts("policy.rego", source, ast.ParserOptions{RegoVersion: ast.RegoV1})
@@ -140,6 +149,7 @@ func (e *OPAEngine) loadSource(source string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.query = query
+	e.source = source
 
 	return nil
 }

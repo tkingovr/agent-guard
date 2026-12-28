@@ -1,0 +1,127 @@
+{{define "head"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgentGuard</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/assets/style.css">
+<script src="/assets/app.js" defer></script>
+</head>{{end}}
+
+{{define "verdict"}}<span class="badge {{.}}">{{if eq . "allow"}}Allowed{{else if eq . "deny"}}Blocked{{else if eq . "ask"}}Asked{{else}}Flagged{{end}}</span>{{end}}
+
+{{define "records"}}
+<table>
+<thead><tr><th>Time</th><th>Result</th><th>Tool</th><th>Arguments</th><th>Why</th></tr></thead>
+<tbody>
+{{range .}}<tr>
+<td class="nowrap muted">{{.Timestamp.Local.Format "15:04:05"}}</td>
+<td>{{template "verdict" (print .Verdict)}}</td>
+<td class="mono tool">{{if .Tool}}{{visible .Tool}}{{else if .Method}}{{visible .Method}}{{else}}server reply{{end}}</td>
+<td class="mono args">{{short .Arguments}}</td>
+<td>{{if .Decision}}{{decision .Decision}}{{else if .Message}}{{visible .Message}}{{end}}{{if .Rule}} <span class="muted small">{{visible .Rule}}</span>{{end}}</td>
+</tr>{{end}}
+</tbody>
+</table>{{end}}
+
+{{define "pending"}}{{range .}}
+<article class="request">
+<div class="request-body">
+<h3>The agent wants to run <span class="mono">{{if .Tool}}{{visible .Tool}}{{else}}{{visible .Method}}{{end}}</span></h3>
+{{if .Message}}<p>{{visible .Message}}</p>{{end}}
+{{if .Arguments}}<pre class="mono">{{full .Arguments}}</pre>{{end}}
+<p class="muted small">Rule {{visible .Rule}}. Blocked automatically at {{.ExpiresAt.Local.Format "15:04:05"}} if nobody answers.</p>
+</div>
+<div class="request-actions">
+<form method="post" action="/approval/{{.ID}}/approve"><button class="approve" id="approve-{{.ID}}">Approve</button></form>
+<form method="post" action="/approval/{{.ID}}/deny"><button class="reject" id="deny-{{.ID}}">Reject</button></form>
+</div>
+</article>{{end}}{{end}}
+
+{{define "page"}}{{template "head"}}
+<body>
+<header>
+<a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>AgentGuard</a>
+<nav aria-label="Main">
+<a href="/"{{if eq .Page "overview"}} aria-current="page"{{end}}>Overview</a>
+<a href="/audit"{{if eq .Page "audit"}} aria-current="page"{{end}}>Audit log</a>
+{{if .Approvals}}<a href="/approval"{{if eq .Page "approval"}} aria-current="page"{{end}}>Approvals <span id="pending-count" class="count" hidden></span></a>{{end}}
+<a href="/policy"{{if eq .Page "policy"}} aria-current="page"{{end}}>Policy</a>
+</nav>
+<span id="live" class="live" role="status">Connecting</span>
+<form method="post" action="/logout"><button class="plain">Log out</button></form>
+</header>
+<main id="main" data-pending="{{len .Pending}}">
+{{if eq .Page "overview"}}{{template "overview" .}}{{else if eq .Page "audit"}}{{template "audit" .}}{{else if eq .Page "approval"}}{{template "approval" .}}{{else}}{{template "policy" .}}{{end}}
+</main>
+</body>
+</html>{{end}}
+
+{{define "overview"}}
+<h1>Overview</h1>
+{{if .Pending}}<section aria-label="Waiting for you"><h2>Waiting for you</h2>{{template "pending" .Pending}}</section>{{end}}
+<dl class="tiles">
+<div><dt>Requests checked</dt><dd>{{.Stats.TotalRequests}}</dd></div>
+<div class="allow"><dt>Allowed</dt><dd>{{.Stats.AllowCount}}</dd></div>
+<div class="deny"><dt>Blocked</dt><dd>{{.Stats.DenyCount}}</dd></div>
+<div class="ask"><dt>Sent for approval</dt><dd>{{.Stats.AskCount}}</dd></div>
+<div class="log"><dt>Flagged</dt><dd>{{.Stats.LogCount}}</dd></div>
+</dl>
+<h2>Latest tool calls</h2>
+{{if .Records}}{{template "records" .Records}}{{else}}<p class="empty">No tool calls yet. They show up here as soon as your agent makes one.</p>{{end}}
+{{end}}
+
+{{define "audit"}}
+<h1>Audit Log</h1>
+<nav class="filters" aria-label="Filter">
+{{range .Filters}}<a href="{{.URL}}"{{if .Active}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}
+</nav>
+{{if .Records}}{{template "records" .Records}}<p class="muted small">Newest {{len .Records}} shown. The full log is in {{.LogDir}}</p>
+{{else}}<p class="empty">Nothing here yet.</p>{{end}}
+{{end}}
+
+{{define "approval"}}
+<h1>Approvals</h1>
+{{if .Pending}}{{template "pending" .Pending}}{{else}}<p class="empty">Nothing is waiting for you. Calls that match an <code>ask</code> rule stop here until you answer.</p>{{end}}
+{{if .Settled}}<h2>Answered</h2>
+<table>
+<thead><tr><th>Asked</th><th>Answer</th><th>Tool</th><th>Arguments</th></tr></thead>
+<tbody>{{range .Settled}}<tr>
+<td class="nowrap muted">{{.CreatedAt.Local.Format "15:04:05"}}</td>
+<td>{{decision (print .Status)}}</td>
+<td class="mono tool">{{visible .Tool}}</td>
+<td class="mono args">{{short .Arguments}}</td>
+</tr>{{end}}</tbody></table>{{end}}
+{{end}}
+
+{{define "policy"}}
+<h1>Active Policy</h1>
+{{if .Policy}}
+<p class="muted">Rules are read top to bottom and the first match decides. Anything that matches no rule: {{template "verdict" (print .Policy.Settings.DefaultAction)}}</p>
+<table>
+<thead><tr><th>#</th><th>Rule</th><th>Matches</th><th>Action</th><th>Message</th></tr></thead>
+<tbody>{{range $i, $r := .Policy.Rules}}<tr>
+<td class="muted">{{inc $i}}</td>
+<td class="mono tool">{{$r.Name}}</td>
+<td class="mono args">{{$r.Match.Method}}{{if $r.Match.Tool}} {{$r.Match.Tool}}{{end}}{{range $k, $m := $r.Match.Arguments}}
+{{$k}} {{if $m.Exact}}= {{$m.Exact}}{{else}}~ {{$m.Regex}}{{end}}{{end}}</td>
+<td>{{template "verdict" $r.Action}}</td>
+<td>{{$r.Message}}</td>
+</tr>{{end}}</tbody></table>
+{{end}}
+<details{{if not .Policy}} open{{end}}><summary>Policy source</summary><pre class="mono">{{.Source}}</pre></details>
+{{end}}
+
+{{define "login"}}{{template "head"}}
+<body class="login">
+<form method="post" action="/login">
+<h1><span class="brand-mark" aria-hidden="true"></span>AgentGuard</h1>
+<p class="muted">Paste the dashboard token. AgentGuard prints a login link when it starts, or uses <code>AGENTGUARD_DASHBOARD_TOKEN</code> if you set it.</p>
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+<label for="token">Token</label>
+<input id="token" name="token" type="password" autocomplete="current-password" autofocus required>
+<button class="approve">Log in</button>
+</form>
+</body>
+</html>{{end}}

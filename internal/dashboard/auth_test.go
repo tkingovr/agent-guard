@@ -26,7 +26,7 @@ func serve(t *testing.T, s *Server, req *http.Request) *httptest.ResponseRecorde
 func sessionFrom(t *testing.T, w *httptest.ResponseRecorder) *http.Cookie {
 	t.Helper()
 	for _, c := range w.Result().Cookies() {
-		if c.Name == sessionCookie && c.Value != "" {
+		if strings.HasPrefix(c.Name, "agentguard_") && c.Value != "" {
 			return c
 		}
 	}
@@ -46,7 +46,7 @@ func TestAuthRejectsAnonymous(t *testing.T) {
 		{"POST", "/api/v1/check"},
 		{"POST", "/approval/x/approve"},
 		{"POST", "/approval/x/deny"},
-		{"GET", "/audit/stream"},
+		{"GET", "/events"},
 	} {
 		w := serve(t, s, httptest.NewRequest(tc.method, tc.path, nil))
 		if w.Code != http.StatusUnauthorized {
@@ -71,8 +71,13 @@ func TestAuthLoginPageIsPublic(t *testing.T) {
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `name="token"`) {
 		t.Fatalf("expected login form, got %d", w.Code)
 	}
-	if strings.Contains(w.Body.String(), "<script") {
-		t.Error("login page should load no scripts")
+	if strings.Contains(w.Body.String(), "https://") {
+		t.Error("the login page must not load anything from another host")
+	}
+	for _, asset := range []string{"/assets/style.css", "/assets/app.js"} {
+		if w := serve(t, s, httptest.NewRequest("GET", asset, nil)); w.Code != http.StatusOK {
+			t.Errorf("%s: expected 200 before login, got %d", asset, w.Code)
+		}
 	}
 }
 
@@ -131,7 +136,7 @@ func TestAuthLoginViaForm(t *testing.T) {
 func TestAuthForgedCookieRejected(t *testing.T) {
 	s := testServer(t)
 	req := httptest.NewRequest("GET", "/api/v1/stats", nil)
-	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: testToken})
+	req.AddCookie(&http.Cookie{Name: s.auth.cookie, Value: testToken})
 	if w := serve(t, s, req); w.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401, got %d", w.Code)
 	}
@@ -173,8 +178,8 @@ func TestAuthCrossOriginPostBlocked(t *testing.T) {
 	req.AddCookie(c)
 	req.Header.Set("Origin", "http://127.0.0.1:8080")
 	req.Header.Set("Sec-Fetch-Site", "same-origin")
-	if w := serve(t, s, req); w.Code != http.StatusOK {
-		t.Fatalf("same-origin approve: expected 200, got %d", w.Code)
+	if w := serve(t, s, req); w.Code != http.StatusSeeOther {
+		t.Fatalf("same-origin approve: expected 303, got %d", w.Code)
 	}
 	select {
 	case v := <-done:
@@ -226,7 +231,7 @@ func TestAuthLogout(t *testing.T) {
 		t.Fatalf("expected redirect, got %d", w.Code)
 	}
 	for _, c := range w.Result().Cookies() {
-		if c.Name == sessionCookie && c.MaxAge < 0 {
+		if strings.HasPrefix(c.Name, "agentguard_") && c.MaxAge < 0 {
 			return
 		}
 	}
