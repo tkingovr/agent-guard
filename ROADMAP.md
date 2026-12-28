@@ -72,7 +72,8 @@ AI host and trust in production on a single machine.
       ecosystem.
 - [ ] **Docker image.** `ghcr.io/tkingovr/agentguard:latest` multi-arch (amd64,
       arm64). Distroless base. Non-root user.
-- [ ] **Homebrew tap + install.sh.** One-line install for macOS/Linux devs.
+- [x] **Homebrew tap.** `brew install tkingovr/tap/agentguard`. Follow-up:
+      update the formula automatically on release.
 - [ ] **Docs site.** Installation, first-policy tutorial, policy cookbook,
       integration guides (Claude Desktop, Cursor, Continue, Zed). mdBook, MkDocs,
       or Docusaurus — pick one. Move the policy DSL reference out of the README.

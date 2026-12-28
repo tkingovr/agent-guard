@@ -54,7 +54,7 @@ point-and-click interface.
 
 AgentGuard is pre-1.0. The scanner, the lockfile and the MCP firewall all work
 and are tested. The latest release,
-[v0.1.1](https://github.com/tkingovr/agent-guard/releases/tag/v0.1.1), has
+[v0.2.0](https://github.com/tkingovr/agent-guard/releases/tag/v0.2.0), has
 prebuilt binaries for Linux, macOS and Windows. Flags and the policy format may
 still change a little before 1.0.
 
@@ -64,10 +64,18 @@ feedback is the most useful thing at this stage.
 
 ## Install
 
-The simplest way is to download the archive for your system from the
+With [Homebrew](https://brew.sh), on macOS or Linux:
+
+```bash
+brew install tkingovr/tap/agentguard
+```
+
+Or download the archive for your system from the
 [releases page](https://github.com/tkingovr/agent-guard/releases), unpack it
 and put `agentguard` somewhere on your `PATH`. Each release comes with a
-`checksums.txt` to check the download against.
+`checksums.txt` to check the download against. The macOS binaries aren't
+notarized, so macOS may block one you downloaded in a browser; Homebrew and
+`go install` avoid that.
 
 With Go 1.25 or newer you can install it directly instead:
 
@@ -202,7 +210,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: tkingovr/agent-guard@v0.1.1   # or pin a commit SHA
+      - uses: tkingovr/agent-guard@v0.2.0   # or pin a commit SHA
         with:
           fail-on: high        # none | info | low | medium | high | critical
           lock-check: auto     # runs `lock --check` when agent.lock exists
@@ -455,8 +463,8 @@ is meant to grow from one laptop to a whole team.
   up.
 - Have the GitHub Action download release binaries instead of building from
   source.
-- For the firewall: policy hot-reload, Prometheus metrics, a TypeScript SDK, a
-  Docker image and a Homebrew tap.
+- For the firewall: policy hot-reload, Prometheus metrics, a TypeScript SDK and a
+  Docker image.
 
 The full plan is in [ROADMAP.md](ROADMAP.md).
 
