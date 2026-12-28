@@ -34,6 +34,7 @@ type AuditRecord struct {
 	Verdict   Verdict         `json:"verdict"`
 	Rule      string          `json:"rule,omitempty"`
 	Message   string          `json:"message,omitempty"`
+	Decision  string          `json:"decision,omitempty"` // how an earlier "ask" was settled
 	RawSize   int             `json:"raw_size,omitempty"`
 	Duration  time.Duration   `json:"duration,omitempty"`
 }

@@ -4,15 +4,50 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"html/template"
 	"net/http"
-	"strings"
-	"time"
+	"slices"
 
 	"github.com/tkingovr/agent-guard/api"
+	"github.com/tkingovr/agent-guard/internal/approval"
 	"github.com/tkingovr/agent-guard/internal/policy"
 	"gopkg.in/yaml.v3"
 )
+
+// page is what the "page" template renders. Each view fills in its own fields.
+type page struct {
+	Page      string
+	Approvals bool // whether calls can be approved from here
+	Pending   []*approval.Request
+
+	Stats   *api.AuditStats
+	Records []*api.AuditRecord
+	Filters []filterLink
+	LogDir  string
+	Settled []*approval.Request
+	Policy  *policy.PolicyFile
+	Source  string
+}
+
+type filterLink struct {
+	Label, URL string
+	Active     bool
+}
+
+func (s *Server) newPage(name string) page {
+	p := page{Page: name}
+	if s.approvalQ != nil {
+		p.Approvals = true
+		p.Pending = s.approvalQ.Pending()
+	}
+	return p
+}
+
+// newest returns the latest records that match f, newest first.
+func (s *Server) newest(ctx context.Context, f api.QueryFilter) ([]*api.AuditRecord, error) {
+	records, err := s.auditStore.Query(ctx, f)
+	slices.Reverse(records)
+	return records, err
+}
 
 func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
@@ -20,108 +55,118 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	stats, err := s.auditStore.Stats(r.Context())
-	if err != nil {
+	p := s.newPage("overview")
+	var err error
+	if p.Stats, err = s.auditStore.Stats(r.Context()); err != nil {
 		http.Error(w, "failed to get stats", http.StatusInternalServerError)
 		return
 	}
-
-	data := map[string]any{
-		"Page":  "overview",
-		"Stats": stats,
-	}
-	renderPage(w, "overview", data)
-}
-
-func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
-	records, err := s.auditStore.Query(r.Context(), api.QueryFilter{Limit: 100})
-	if err != nil {
+	if p.Records, err = s.newest(r.Context(), api.QueryFilter{Method: "tools/call", Limit: 12}); err != nil {
 		http.Error(w, "failed to query audit log", http.StatusInternalServerError)
 		return
 	}
-
-	// Reverse to show newest first
-	for i, j := 0, len(records)-1; i < j; i, j = i+1, j-1 {
-		records[i], records[j] = records[j], records[i]
-	}
-
-	data := map[string]any{
-		"Page":    "audit",
-		"Records": records,
-	}
-	renderPage(w, "audit", data)
+	render(w, "page", p, http.StatusOK)
 }
 
-func (s *Server) handleAuditStream(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
+func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
+	verdict, all := api.Verdict(r.FormValue("verdict")), r.FormValue("show") == "all"
 
+	p := s.newPage("audit")
+	for _, f := range []struct {
+		label, query string
+		verdict      api.Verdict
+	}{
+		{"Tool calls", "", ""},
+		{"Blocked", "?verdict=deny", api.VerdictDeny},
+		{"Asked", "?verdict=ask", api.VerdictAsk},
+		{"Allowed", "?verdict=allow", api.VerdictAllow},
+	} {
+		p.Filters = append(p.Filters, filterLink{f.label, "/audit" + f.query, !all && verdict == f.verdict})
+	}
+	p.Filters = append(p.Filters, filterLink{"All traffic", "/audit?show=all", all})
+
+	filter := api.QueryFilter{Method: "tools/call", Verdict: verdict, Limit: 200}
+	if all {
+		filter = api.QueryFilter{Limit: 200}
+	}
+	var err error
+	if p.Records, err = s.newest(r.Context(), filter); err != nil {
+		http.Error(w, "failed to query audit log", http.StatusInternalServerError)
+		return
+	}
+	p.LogDir = s.auditStore.Dir()
+	render(w, "page", p, http.StatusOK)
+}
+
+// handleEvents tells the open page that something changed. The page then
+// fetches itself again, so no data goes through here.
+func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		http.Error(w, "streaming not supported", http.StatusInternalServerError)
 		return
 	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.WriteHeader(http.StatusOK)
+	flusher.Flush()
 
-	ch, cancel := s.auditStore.Subscribe(r.Context())
+	records, cancel := s.auditStore.Subscribe(r.Context())
 	defer cancel()
+	var requests <-chan *approval.Request // stays nil, and so silent, without a queue
+	if s.approvalQ != nil {
+		ch, cancel := s.approvalQ.Subscribe()
+		defer cancel()
+		requests = ch
+	}
 
 	for {
 		select {
-		case record, ok := <-ch:
-			if !ok {
-				return
-			}
-			html := renderAuditRow(record)
-			_, _ = fmt.Fprintf(w, "event: audit\ndata: %s\n\n", html)
-			flusher.Flush()
+		case <-records:
+		case <-requests:
 		case <-r.Context().Done():
 			return
 		}
+		if _, err := fmt.Fprint(w, "data: changed\n\n"); err != nil {
+			return
+		}
+		flusher.Flush()
 	}
 }
 
-func (s *Server) handleApproval(w http.ResponseWriter, r *http.Request) {
-	pending := s.approvalQ.Pending()
-	all := s.approvalQ.All()
-
-	data := map[string]any{
-		"Page":    "approval",
-		"Pending": pending,
-		"All":     all,
-	}
-	renderPage(w, "approval", data)
+func (s *Server) handleApproval(w http.ResponseWriter, _ *http.Request) {
+	p := s.newPage("approval")
+	p.Settled = slices.DeleteFunc(s.approvalQ.All(), func(r *approval.Request) bool {
+		return r.Status == approval.StatusPending
+	})
+	slices.Reverse(p.Settled)
+	render(w, "page", p, http.StatusOK)
 }
 
-func (s *Server) handleApprovalAction(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	if err := s.approvalQ.Approve(id); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+func (s *Server) settle(decide func(id string) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if err := decide(r.PathValue("id")); err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		http.Redirect(w, r, "/approval", http.StatusSeeOther)
 	}
-	// HTMX: return updated approval list
-	s.handleApproval(w, r)
 }
 
-func (s *Server) handleApprovalDenyAction(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	if err := s.approvalQ.Deny(id); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+func (s *Server) handlePolicy(w http.ResponseWriter, _ *http.Request) {
+	p := s.newPage("policy")
+	switch e := s.engine.(type) {
+	case *policy.YAMLEngine:
+		p.Policy = e.Policy()
+		source, err := yaml.Marshal(p.Policy)
+		if err != nil {
+			http.Error(w, "failed to render policy", http.StatusInternalServerError)
+			return
+		}
+		p.Source = string(source)
+	case *policy.OPAEngine:
+		p.Source = e.Source()
 	}
-	s.handleApproval(w, r)
-}
-
-func (s *Server) handlePolicy(w http.ResponseWriter, r *http.Request) {
-	pf := s.engine.Policy()
-	policyYAML, _ := yaml.Marshal(pf)
-
-	data := map[string]any{
-		"Page":       "policy",
-		"PolicyYAML": string(policyYAML),
-		"Policy":     pf,
-	}
-	renderPage(w, "policy", data)
+	render(w, "page", p, http.StatusOK)
 }
 
 func (s *Server) handleAPIStats(w http.ResponseWriter, r *http.Request) {
@@ -161,49 +206,4 @@ func (s *Server) handleAPICheck(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)
-}
-
-func renderAuditRow(record *api.AuditRecord) string {
-	verdictClass := verdictColor(record.Verdict)
-	args := ""
-	if record.Arguments != nil {
-		args = truncate(string(record.Arguments), 80)
-	}
-
-	return fmt.Sprintf(
-		`<tr class="border-b border-gray-700 hover:bg-gray-800"><td class="px-4 py-2 text-gray-400 text-xs">%s</td><td class="px-4 py-2">%s</td><td class="px-4 py-2">%s</td><td class="px-4 py-2 font-mono text-sm">%s</td><td class="px-4 py-2"><span class="px-2 py-1 rounded text-xs font-bold %s">%s</span></td><td class="px-4 py-2 text-gray-400 text-xs">%s</td></tr>`,
-		record.Timestamp.Format(time.RFC3339),
-		escapeHTML(record.Method),
-		escapeHTML(record.Tool),
-		escapeHTML(args),
-		verdictClass,
-		strings.ToUpper(string(record.Verdict)),
-		escapeHTML(record.Rule),
-	)
-}
-
-func verdictColor(v api.Verdict) string {
-	switch v {
-	case api.VerdictAllow:
-		return "bg-green-900 text-green-300"
-	case api.VerdictDeny:
-		return "bg-red-900 text-red-300"
-	case api.VerdictAsk:
-		return "bg-yellow-900 text-yellow-300"
-	case api.VerdictLog:
-		return "bg-blue-900 text-blue-300"
-	default:
-		return "bg-gray-700 text-gray-300"
-	}
-}
-
-func truncate(s string, max int) string {
-	if len(s) > max {
-		return s[:max] + "..."
-	}
-	return s
-}
-
-func escapeHTML(s string) string {
-	return template.HTMLEscapeString(s)
 }

@@ -145,9 +145,7 @@ type proxyHarness struct {
 // server, with queue as its approval queue (nil for none). Write to the proxy
 // with send; read what it writes to the client with next.
 //
-// The proxy's input stays open until the test ends. On input EOF the proxy
-// kills the server at once, and a reply the server had not yet written would
-// be lost, so a test must read every reply it expects before it returns.
+// The proxy's input stays open until the test ends.
 func startProxy(t *testing.T, queue *approval.Queue) *proxyHarness {
 	t.Helper()
 	dir := t.TempDir()
@@ -526,9 +524,9 @@ func TestProxy_AskWaitsForApprovalQueue(t *testing.T) {
 		h.send(writeRequest)
 		awaitApproval(t, pending)
 
-		// The queue reports a timeout as a plain deny, so the client gets the
-		// same response as for a rejection, not the -32002 timeout code.
-		expectDenyResponse(t, h.next(), writeID, "request denied by approver")
+		if line := h.next(); !strings.Contains(line, `"code":-32002`) || !strings.Contains(line, `"id":`+writeID) {
+			t.Fatalf("want a -32002 timeout error for id %s, got %s", writeID, line)
+		}
 
 		h.ping()
 		h.expectServerReceived(pingRequest)
@@ -631,4 +629,13 @@ func TestProxy_RunWithIOReportsStartFailure(t *testing.T) {
 	if !strings.Contains(err.Error(), "starting subprocess") {
 		t.Errorf("error = %v, want it to say the subprocess did not start", err)
 	}
+}
+
+func TestProxy_AskWithoutQueueIsRefused(t *testing.T) {
+	t.Parallel()
+	h := startProxy(t, nil)
+	h.send(writeRequest)
+	expectDenyResponse(t, h.next(), writeID, "approval error: no approver available")
+	h.ping()
+	h.expectServerReceived(pingRequest)
 }

@@ -7,12 +7,10 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/tkingovr/agent-guard/internal/audit"
-	"github.com/tkingovr/agent-guard/internal/config"
-	"github.com/tkingovr/agent-guard/internal/filter"
-	"github.com/tkingovr/agent-guard/internal/policy"
-	httpproxy "github.com/tkingovr/agent-guard/internal/proxy/http"
 	"github.com/spf13/cobra"
+	"github.com/tkingovr/agent-guard/internal/audit"
+	"github.com/tkingovr/agent-guard/internal/filter"
+	httpproxy "github.com/tkingovr/agent-guard/internal/proxy/http"
 )
 
 var (
@@ -37,28 +35,9 @@ func init() {
 }
 
 func runHTTPProxy(cmd *cobra.Command, args []string) error {
-	var cfg *config.Config
-	var err error
-	if cfgFile != "" {
-		cfg, err = config.Load(cfgFile)
-		if err != nil {
-			return fmt.Errorf("loading config: %w", err)
-		}
-	} else {
-		cfg = config.DefaultConfig()
-	}
-
-	var engine policy.Engine
-	if cfgFile != "" {
-		engine, err = policy.NewYAMLEngine(cfgFile)
-		if err != nil {
-			return fmt.Errorf("creating policy engine: %w", err)
-		}
-	} else {
-		engine, err = policy.NewYAMLEngineFromPolicy(cfg.PolicyFile)
-		if err != nil {
-			return fmt.Errorf("creating policy engine: %w", err)
-		}
+	cfg, engine, err := loadPolicy()
+	if err != nil {
+		return err
 	}
 
 	auditStore, err := audit.NewJSONLStore(cfg.LogDir)

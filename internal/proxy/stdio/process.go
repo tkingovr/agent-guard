@@ -3,6 +3,7 @@ package stdio
 import (
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 )
 
@@ -27,8 +28,7 @@ func StartProcess(name string, args []string) (*Process, error) {
 		return nil, fmt.Errorf("creating stdout pipe: %w", err)
 	}
 
-	// Let stderr pass through to our stderr
-	cmd.Stderr = nil
+	cmd.Stderr = os.Stderr
 
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("starting subprocess %q: %w", name, err)

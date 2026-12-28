@@ -1,7 +1,6 @@
 package audit
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -19,7 +18,6 @@ type JSONLStore struct {
 	dir         string
 	currentDate string
 	file        *os.File
-	writer      *bufio.Writer
 
 	// In-memory buffer for queries and stats (bounded)
 	records []*api.AuditRecord
@@ -69,26 +67,23 @@ func (s *JSONLStore) Write(_ context.Context, record *api.AuditRecord) error {
 	if err != nil {
 		return fmt.Errorf("marshaling audit record: %w", err)
 	}
-	if _, err := s.writer.Write(data); err != nil {
-		return err
-	}
-	if err := s.writer.WriteByte('\n'); err != nil {
-		return err
-	}
-	if err := s.writer.Flush(); err != nil {
+	// One Write per record: several agentguard processes may append to this file.
+	if _, err := s.file.Write(append(data, '\n')); err != nil {
 		return err
 	}
 
-	// Keep in memory (bounded)
+	s.remember(record)
+	return nil
+}
+
+// remember keeps the record in memory (bounded) and notifies subscribers.
+// The caller holds s.mu.
+func (s *JSONLStore) remember(record *api.AuditRecord) {
 	if len(s.records) >= s.maxMem {
 		s.records = s.records[1:]
 	}
 	s.records = append(s.records, record)
-
-	// Notify subscribers
 	s.notifySubscribers(record)
-
-	return nil
 }
 
 func (s *JSONLStore) Query(_ context.Context, filter api.QueryFilter) ([]*api.AuditRecord, error) {
@@ -102,15 +97,15 @@ func (s *JSONLStore) Query(_ context.Context, filter api.QueryFilter) ([]*api.Au
 		}
 	}
 
-	// Apply offset and limit
+	// Offset and limit count back from the newest record.
 	if filter.Offset > 0 {
 		if filter.Offset >= len(results) {
 			return nil, nil
 		}
-		results = results[filter.Offset:]
+		results = results[:len(results)-filter.Offset]
 	}
 	if filter.Limit > 0 && len(results) > filter.Limit {
-		results = results[:filter.Limit]
+		results = results[len(results)-filter.Limit:]
 	}
 
 	return results, nil
@@ -126,6 +121,11 @@ func (s *JSONLStore) Stats(_ context.Context) (*api.AuditStats, error) {
 	}
 
 	for _, r := range s.records {
+		// Server replies and approval decisions belong to a request that is
+		// already counted.
+		if r.Direction == api.DirectionOutbound || r.Decision != "" {
+			continue
+		}
 		stats.TotalRequests++
 		switch r.Verdict {
 		case api.VerdictAllow:
@@ -167,15 +167,13 @@ func (s *JSONLStore) Subscribe(_ context.Context) (<-chan *api.AuditRecord, func
 	return ch, cancel
 }
 
+// Dir returns the log directory.
+func (s *JSONLStore) Dir() string { return s.dir }
+
 func (s *JSONLStore) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if s.writer != nil {
-		if err := s.writer.Flush(); err != nil {
-			return err
-		}
-	}
 	if s.file != nil {
 		return s.file.Close()
 	}
@@ -183,11 +181,6 @@ func (s *JSONLStore) Close() error {
 }
 
 func (s *JSONLStore) rotate(dateStr string) error {
-	if s.writer != nil {
-		if err := s.writer.Flush(); err != nil {
-			return err
-		}
-	}
 	if s.file != nil {
 		if err := s.file.Close(); err != nil {
 			return err
@@ -201,7 +194,6 @@ func (s *JSONLStore) rotate(dateStr string) error {
 	}
 
 	s.file = f
-	s.writer = bufio.NewWriter(f)
 	s.currentDate = dateStr
 	return nil
 }

@@ -160,3 +160,64 @@ func TestAPICheck_Deny(t *testing.T) {
 		t.Errorf("expected deny, got %s", resp.Verdict)
 	}
 }
+
+func TestPagesEscapeAndRevealHostileArguments(t *testing.T) {
+	s := testServer(t)
+	if err := s.auditStore.Write(context.Background(), &api.AuditRecord{
+		Method: "tools/call", Tool: "<img src=x>", Verdict: api.VerdictDeny,
+		Arguments: json.RawMessage(`{"cmd":"ls ` + "\u202e" + `</td><script>alert(1)</script>"}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/", "/audit", "/audit?verdict=deny", "/audit?show=all"} {
+		w := httptest.NewRecorder()
+		s.mux.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		body := w.Body.String()
+		if strings.Contains(body, "<img") || strings.Contains(body, "<script>") {
+			t.Errorf("%s: arguments not escaped", path)
+		}
+		if !strings.Contains(body, "202E") {
+			t.Errorf("%s: bidi override not made visible", path)
+		}
+	}
+}
+
+func TestEventsFireOnNewRecord(t *testing.T) {
+	s := testServer(t)
+	ts := httptest.NewServer(s.mux)
+	defer ts.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", ts.URL+"/events", nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	go func() {
+		for ctx.Err() == nil { // the subscription starts just after the headers arrive
+			_ = s.auditStore.Write(ctx, &api.AuditRecord{Method: "ping", Verdict: api.VerdictAllow})
+			time.Sleep(20 * time.Millisecond)
+		}
+	}()
+	buf := make([]byte, 64)
+	n, err := resp.Body.Read(buf)
+	if err != nil || !strings.HasPrefix(string(buf[:n]), "data: changed") {
+		t.Fatalf("got %q, %v", buf[:n], err)
+	}
+}
+
+func TestDashboardWithoutQueueHasNoApprovals(t *testing.T) {
+	s := testServer(t)
+	s = NewServer(s.addr, testToken, s.auditStore, nil, s.engine, s.logger)
+	for path, want := range map[string]int{"/": http.StatusOK, "/approval": http.StatusNotFound} {
+		w := httptest.NewRecorder()
+		s.mux.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if w.Code != want {
+			t.Errorf("%s: got %d, want %d", path, w.Code, want)
+		}
+		if strings.Contains(w.Body.String(), `href="/approval"`) {
+			t.Errorf("%s links to approvals", path)
+		}
+	}
+}

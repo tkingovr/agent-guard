@@ -2,7 +2,9 @@ package approval
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -15,6 +17,8 @@ type Queue struct {
 	requests map[string]*Request
 	timeout  time.Duration
 	nextID   int
+
+	onDecision func(Request)
 
 	// Subscribers for real-time updates
 	subMu   sync.RWMutex
@@ -31,6 +35,13 @@ func NewQueue(timeout time.Duration) *Queue {
 	}
 }
 
+// ErrTimedOut means nobody decided before the timeout. The verdict is a deny.
+var ErrTimedOut = errors.New("approval request timed out")
+
+// OnDecision registers fn to run after each request is settled, whether by a
+// person, the timeout or the client going away. Call it before Submit.
+func (q *Queue) OnDecision(fn func(Request)) { q.onDecision = fn }
+
 // Submit creates a new approval request and blocks until it's resolved or times out.
 func (q *Queue) Submit(ctx context.Context, method, tool, rule, message string, args []byte) (api.Verdict, error) {
 	req := q.enqueue(method, tool, rule, message, args)
@@ -38,26 +49,30 @@ func (q *Queue) Submit(ctx context.Context, method, tool, rule, message string, 
 	// Notify subscribers
 	q.notifySubscribers(req)
 
-	// Wait for resolution or timeout
 	select {
 	case <-req.Wait():
-		q.mu.RLock()
-		defer q.mu.RUnlock()
-		if req.Status == StatusApproved {
-			return api.VerdictAllow, nil
-		}
-		return api.VerdictDeny, nil
-
 	case <-time.After(q.timeout):
-		q.mu.Lock()
-		req.Status = StatusTimedOut
-		now := time.Now()
-		req.DecidedAt = &now
-		q.mu.Unlock()
-		return api.VerdictDeny, nil
-
+		_ = q.resolve(req.ID, StatusTimedOut) // fails if a decision just won the race; that one stands
 	case <-ctx.Done():
+		_ = q.resolve(req.ID, StatusCanceled)
+	}
+
+	q.mu.RLock()
+	settled := *req
+	q.mu.RUnlock()
+	if q.onDecision != nil {
+		q.onDecision(settled)
+	}
+
+	switch settled.Status {
+	case StatusApproved:
+		return api.VerdictAllow, nil
+	case StatusTimedOut:
+		return api.VerdictDeny, ErrTimedOut
+	case StatusCanceled:
 		return api.VerdictDeny, ctx.Err()
+	default:
+		return api.VerdictDeny, nil
 	}
 }
 
@@ -66,9 +81,11 @@ func (q *Queue) enqueue(method, tool, rule, message string, args []byte) *Reques
 	defer q.mu.Unlock()
 
 	q.nextID++
+	now := time.Now()
 	req := &Request{
 		ID:        fmt.Sprintf("approval-%d", q.nextID),
-		CreatedAt: time.Now(),
+		CreatedAt: now,
+		ExpiresAt: now.Add(q.timeout),
 		Method:    method,
 		Tool:      tool,
 		Arguments: args,
@@ -92,15 +109,24 @@ func (q *Queue) Deny(id string) error {
 }
 
 func (q *Queue) resolve(id string, status Status) error {
+	req, err := q.settle(id, status)
+	if err != nil {
+		return err
+	}
+	q.notifySubscribers(req)
+	return nil
+}
+
+func (q *Queue) settle(id string, status Status) (*Request, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 
 	req, ok := q.requests[id]
 	if !ok {
-		return fmt.Errorf("approval request %q not found", id)
+		return nil, fmt.Errorf("approval request %q not found", id)
 	}
 	if req.Status != StatusPending {
-		return fmt.Errorf("approval request %q already resolved: %s", id, req.Status)
+		return nil, fmt.Errorf("approval request %q already resolved: %s", id, req.Status)
 	}
 
 	req.Status = status
@@ -114,36 +140,30 @@ func (q *Queue) resolve(id string, status Status) error {
 	}
 
 	close(req.done)
-	return nil
+	return req, nil
 }
 
-// Pending returns all pending approval requests.
+// Pending returns copies of the pending approval requests, oldest first.
 func (q *Queue) Pending() []*Request {
-	q.mu.RLock()
-	defer q.mu.RUnlock()
-
-	var pending []*Request
-	for _, req := range q.requests {
-		if req.Status == StatusPending {
-			pending = append(pending, req)
-		}
-	}
-	return pending
+	return slices.DeleteFunc(q.All(), func(r *Request) bool { return r.Status != StatusPending })
 }
 
-// All returns all requests (for dashboard history).
+// All returns copies of all requests, oldest first (for dashboard history).
 func (q *Queue) All() []*Request {
 	q.mu.RLock()
 	defer q.mu.RUnlock()
 
 	all := make([]*Request, 0, len(q.requests))
 	for _, req := range q.requests {
-		all = append(all, req)
+		c := *req
+		all = append(all, &c)
 	}
+	slices.SortFunc(all, func(a, b *Request) int { return a.CreatedAt.Compare(b.CreatedAt) })
 	return all
 }
 
-// Subscribe returns a channel that receives new approval requests.
+// Subscribe returns a channel that receives requests when they are created and
+// when they are settled.
 func (q *Queue) Subscribe() (<-chan *Request, func()) {
 	q.subMu.Lock()
 	defer q.subMu.Unlock()

@@ -6,9 +6,8 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/tkingovr/agent-guard/internal/config"
-	"github.com/tkingovr/agent-guard/internal/policy"
 	"github.com/spf13/cobra"
+	"github.com/tkingovr/agent-guard/internal/policy"
 )
 
 var (
@@ -40,14 +39,9 @@ func runCheck(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("--config/-c is required for check command")
 	}
 
-	_, err := config.Load(cfgFile)
+	_, engine, err := loadPolicy()
 	if err != nil {
-		return fmt.Errorf("loading config: %w", err)
-	}
-
-	engine, err := policy.NewYAMLEngine(cfgFile)
-	if err != nil {
-		return fmt.Errorf("creating policy engine: %w", err)
+		return err
 	}
 
 	input := &policy.EvalInput{

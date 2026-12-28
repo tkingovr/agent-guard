@@ -4,17 +4,23 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"sync"
+	"time"
 
 	"github.com/tkingovr/agent-guard/api"
 	"github.com/tkingovr/agent-guard/internal/approval"
 	"github.com/tkingovr/agent-guard/internal/filter"
 	"github.com/tkingovr/agent-guard/internal/jsonrpc"
 )
+
+// drainTimeout is how long the subprocess may keep replying after the client
+// has closed its side.
+const drainTimeout = 5 * time.Second
 
 // Proxy is the stdio MITM proxy that sits between the AI host and the real MCP server.
 type Proxy struct {
@@ -42,9 +48,9 @@ func (p *Proxy) Run(ctx context.Context, command string, args []string) error {
 // RunWithIO is Run with the client side injected: it reads newline-delimited
 // JSON-RPC messages from in and writes responses and server messages to out.
 //
-// RunWithIO returns as soon as in reaches EOF or the subprocess closes its
-// stdout. It then kills the subprocess at once: responses the subprocess has
-// not yet written to out by then are lost.
+// When in reaches EOF, RunWithIO closes the subprocess's stdin and gives it
+// drainTimeout to finish its replies and exit, then kills it. It returns at
+// once when the subprocess closes its stdout.
 func (p *Proxy) RunWithIO(ctx context.Context, command string, args []string, in io.Reader, out io.Writer) error {
 	proc, err := StartProcess(command, args)
 	if err != nil {
@@ -61,25 +67,38 @@ func (p *Proxy) RunWithIO(ctx context.Context, command string, args []string, in
 	// goroutine) share the client stream, so both go through one writer.
 	client := &lineWriter{w: out}
 
-	errCh := make(chan error, 2)
+	inDone := make(chan error, 1)
+	outDone := make(chan error, 1)
 
 	// Inbound: client → filter chain → subprocess stdin
 	go func() {
-		errCh <- p.pipeInbound(ctx, in, proc.Stdin(), client)
+		inDone <- p.pipeInbound(ctx, in, proc.Stdin(), client)
 	}()
 
 	// Outbound: subprocess stdout → filter chain → client
 	go func() {
-		errCh <- p.pipeOutbound(ctx, proc.Stdout(), client)
+		outDone <- p.pipeOutbound(ctx, proc.Stdout(), client)
 	}()
 
-	// Wait for either pipe to end or subprocess to exit
 	select {
-	case err := <-errCh:
-		cancel()
+	case err := <-outDone:
 		return err
 	case <-ctx.Done():
 		return ctx.Err()
+	case err := <-inDone:
+		if err != nil {
+			return err
+		}
+	}
+
+	_ = proc.Stdin().Close()
+	select {
+	case err := <-outDone:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(drainTimeout):
+		return nil
 	}
 }
 
@@ -122,21 +141,24 @@ func (p *Proxy) pipeInbound(ctx context.Context, src io.Reader, dst io.WriteClos
 				"tool", fc.Tool,
 				"rule", fc.MatchedRule,
 			)
+			// Without a queue nobody can approve, so the call is refused.
+			verdict, err := api.VerdictDeny, errors.New("no approver available")
 			if p.approvalQueue != nil {
-				verdict, err := p.approvalQueue.Submit(ctx, fc.Method, fc.Tool, fc.MatchedRule, fc.VerdictMessage, fc.Arguments)
-				if err != nil || verdict == api.VerdictDeny {
-					msg := "request denied by approver"
-					if err != nil {
-						msg = "approval error: " + err.Error()
+				verdict, err = p.approvalQueue.Submit(ctx, fc.Method, fc.Tool, fc.MatchedRule, fc.VerdictMessage, fc.Arguments)
+			}
+			if err != nil || verdict != api.VerdictAllow {
+				if fc.Message != nil && fc.Message.ID != nil {
+					errResp := jsonrpc.NewDenyResponse(fc.Message.ID, "request denied by approver")
+					if errors.Is(err, approval.ErrTimedOut) {
+						errResp = jsonrpc.NewApprovalTimeoutResponse(fc.Message.ID)
+					} else if err != nil {
+						errResp = jsonrpc.NewDenyResponse(fc.Message.ID, "approval error: "+err.Error())
 					}
-					if fc.Message != nil && fc.Message.ID != nil {
-						errResp := jsonrpc.NewDenyResponse(fc.Message.ID, msg)
-						if err := writeLine(client, errResp); err != nil {
-							return fmt.Errorf("writing deny response: %w", err)
-						}
+					if err := writeLine(client, errResp); err != nil {
+						return fmt.Errorf("writing deny response: %w", err)
 					}
-					continue
 				}
+				continue
 			}
 		}
 
